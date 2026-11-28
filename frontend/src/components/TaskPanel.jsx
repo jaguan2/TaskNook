@@ -6,6 +6,7 @@ import { useTimer } from "../timer";
 import { ALGORITHMS, ALGORITHM_KEYS } from "../lib/algorithms";
 import { focusStreak, localTodayISO } from "../lib/stats";
 import ConfirmDialog from "./ConfirmDialog";
+import { useSelectionFeedback } from '../hooks/useSelectionFeedback';
 
 // The three are a SCALE, so all three colours have to be fixed ones or the
 // scale stops meaning anything. `danger` rather than `rose` for high: rose is
@@ -75,6 +76,8 @@ export default function TaskPanel() {
   const [dueDate, setDueDate] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [addVersion, setAddVersion] = useState(0);
+  const addRef = useSelectionFeedback(addVersion);
   const dragIndex = useRef(null);
 
   const [deleting, setDeleting] = useState(null);
@@ -110,6 +113,7 @@ export default function TaskPanel() {
       setDuration(25);
       setPriority("medium");
       setDueDate("");
+      setAddVersion(value => value + 1);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -190,7 +194,7 @@ export default function TaskPanel() {
             aria-label={ui("tasks.due")} className="ml-auto min-w-0 bg-transparent text-cream outline-none" />
         </label>
         <button
-          disabled={busy}
+          disabled={busy} ref={addRef}
           className="pill w-full bg-glow py-2 font-semibold text-plum hover:bg-amber disabled:opacity-50"
         >
           {ui("tasks.add")}

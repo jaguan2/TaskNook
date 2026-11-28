@@ -2,6 +2,23 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Keep feedback local: only the small icon slot crossfades through blur. */
+.state-icon { position: relative; display: inline-block; flex-shrink: 0; }
+.state-icon > span { position: absolute; inset: 0; display: grid; place-items: center;
+  transition: opacity 160ms ease, filter 160ms ease, transform 160ms ease; }
+.state-icon-off, .state-icon[data-active="true"] .state-icon-on { opacity: 1; filter: blur(0); transform: scale(1); }
+.state-icon-on, .state-icon[data-active="true"] .state-icon-off { opacity: 0; filter: blur(2px); transform: scale(.85); }
+.ui-expand { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 220ms cubic-bezier(.2,.8,.2,1); }
+.ui-expand[data-open="true"] { grid-template-rows: 1fr; }
+.ui-expand-clip { min-height: 0; overflow: hidden; }
+.ui-expand-content { opacity: 0; transition: opacity 110ms ease; }
+.ui-expand[data-open="true"] .ui-expand-content { opacity: 1; transition-delay: 60ms; }
+@keyframes interface-arrive { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+.ui-stage-heading { animation: interface-arrive 160ms 40ms backwards; }
+.ui-stage-content { animation: interface-arrive 180ms 90ms backwards; }
+:root[data-motion="reduced"] :where(.state-icon > span, .ui-expand, .ui-expand-content, .dock-surface, .dock-disclosure) { transition: none; }
+:root[data-motion="reduced"] .state-icon > span { filter: none; transform: none; }
+
 @keyframes iso-light-breathe {
   0%, 100% { opacity: 0.1; }
   45% { opacity: 0.16; }
@@ -1408,6 +1425,8 @@ body {
     .leaf-spin,
     .window-rain,
     .window-snow,
+    .ui-stage-heading,
+    .ui-stage-content,
     .animate-float,
     .animate-flicker
   ) {

@@ -108,32 +108,18 @@ port via `waitress` and opens it in a native window with `pywebview` (WebView2
 on Windows). Requires `frontend/dist` to exist + `pip install -r
 requirements-desktop.txt`. Pinned packaging tools live in
 `requirements-desktop-build.txt`. On Windows the shipping artefact is
-**`TaskNook.exe` at the repo root** — a one-file, no-console PyInstaller
-bundle that IS committed on purpose (so GitHub visitors can just download and
-run it); rebuild it with `build-exe.bat`, which builds the frontend, installs
-`requirements-desktop-build.txt`, then uses the CI-shared
-`scripts/desktop_package.py` definition to package `desktop.py` with
-`--onefile --windowed --distpath . --workpath build` (hence `build/` and
-`*.spec` are gitignored but the `.exe` is not). **Deliberate choice**: TaskNook
-is a personal project, so it keeps updating that one committed build rather
-than publishing GitHub Releases — the download link never moves.
-**Rebuild the exe on EVERY change that reaches it** (owner's decision,
-2026-08-01), so the committed binary is never behind the source. Anything
-that touches frontend/backend runtime code, `desktop.py`, `desktop_updates.py`,
-desktop requirements, or the packaging scripts reaches it; a docs- or
-test-only commit does not. The cost of this is far
-lower than it looks, and the earlier note here (~42 MB per rebuild
-permanently, "470 MB across 24 builds") was measuring LOOSE objects, not what
-the repo actually costs. Measured 2026-08-13 with 33 exe builds in history:
-`.git` was 1.5 GB loose and packed to **168 MB** — one `git gc` away. Two
-consecutive builds differ only in the frontend bundle and a few bytes of
-PyInstaller header, so git deltas them to a few MB each; the marginal cost of
-a shipped build is single-digit MB, not the size of the exe. What that means
-in practice: run `git gc` occasionally (it is not automatic enough here, since
-a 42 MB loose blob per build blows past the usual thresholds), and don't
-reach for Git LFS on size grounds alone — 33 builds fit in 168 MB. LFS
-remains the escape hatch, and it would keep both this rule and the stable
-link, but nothing about the current numbers demands it. `TaskNook.command` remains the
+**`TaskNook.exe` in GitHub Releases** — a one-file, no-console PyInstaller bundle.
+As of 2026-11-18, the owner has moved distribution from committed binaries to
+automated Release assets. Root `TaskNook.exe` and `desktop-update.json` are ignored
+local outputs. Never force-add them or rewrite historical commits to remove old
+builds. `build-exe.bat` builds the frontend, installs pinned build requirements,
+and uses `scripts/desktop_package.py` to package with
+`--onefile --windowed --distpath . --workpath build`.
+Runtime changes still require a fresh local build and frozen self-test when
+implemented by an agent. CI builds source on PRs and main pushes; only successful
+main runs publish the verified EXE and matching manifest to a new Release after
+all checks pass. Do not manually publish or push as part of routine coding.
+`TaskNook.command` remains the
 macOS/Linux one-click launcher (build + install + launch from source).
 `desktop.py` is frozen-aware (`sys._MEIPASS`, writable-DB fallback under
 `%LOCALAPPDATA%\TaskNook\`). `backend/` and `frontend/dist` are bundled as
@@ -151,7 +137,7 @@ backend dependency, add its flag there **and** re-run the frozen self-test:
 `set TASKNOOK_SELFTEST=1 && TaskNook.exe` → exit code 0.
 The backend is bundled **file-by-file, never as a whole folder** — an
 `--add-data "backend;backend"` would publish your local `tasknook.db` and its
-backups inside the committed binary.
+backups inside the distributed binary.
 Web mode is unchanged and needs neither `pywebview` nor `waitress`.
 `desktop.py` also exposes a `DesktopApi` (pywebview `js_api`) for the
 frontend's Always On Top toggle — see Widget Mode / Always On Top under
@@ -235,6 +221,29 @@ Task creates, edits and deletions retain their committed API result when the
 following list refresh fails. Timer logging distinguishes a saved session
 from a failed stats refresh too. Preserve that feedback boundary: a read
 failure must never tell the user to repeat an already successful write.
+
+## Saved room designs
+
+Room → Designs is a SQLite-backed library of up to twenty named layouts (names
+up to forty characters). `User.room_designs` stores versioned snapshots separately
+from `room_config`; `routes/room_designs.py` provides authenticated list/create,
+rename/update and delete endpoints under `/api/room/designs`. Existing installs
+receive the nullable field through Alembic, with the normal startup backup.
+
+`lib/roomDesigns.js` captures the selected classic or isometric view, including
+furniture finishes, sizes and room settings. Loading prepares the entire layout
+before opening a Decorate draft; room Save commits it and Cancel restores the
+previous room and view. Iso loads form one undo step. Current residents and pets
+keep their identity, appearance and growth; archived actor positions are only
+anchors. Removed actors never return, and a load that cannot safely accommodate
+the current actors is refused without changing the room.
+
+`useRoomDesigns` owns serialized library writes and applies each committed API
+response directly. Library saves do not commit the active room draft. Held items
+must be placed or cancelled first. `SavedRoomDesigns` owns names and confirmation
+controls, with only one on-demand preview mounted at a time. Overwrite, deletion
+and loading over a changed draft require a second click. Failed writes retain
+the library and entered name for retry.
 
 ## Fixed common places
 
@@ -332,21 +341,26 @@ currency or gated catalog. See `docs/LEVELS.md`.
 
 ## Desktop update notifications
 
-`desktop_updates.py` checks a small `desktop-update.json` on GitHub in the
+`desktop_updates.py` checks the latest stable Release's `desktop-update.json` in the
 background on every launch and every six hours while open, for frozen builds
 only. Startup bypasses the persisted check cooldown, but retains the reminder
 cooldown. It prompts at most once a day and opens the
-fixed repository executable URL after consent; replacing the file is still
+fixed Release executable URL after consent; replacing the file is still
 manual. Source launches and frozen self-tests must never check online.
 `build-exe.bat` embeds `build/desktop-build.json` and then generates the public
-manifest after packaging. **Commit `TaskNook.exe` and `desktop-update.json`
-together.** The default channel is `main`; `TASKNOOK_UPDATE_CHANNEL=dev` makes
-an explicitly development-channel build. Never infer the channel from the
-current checkout branch. Bundled build identities must match the manifest,
-and missing/malformed/offline feeds must never interrupt normal app use.
-CI verifies the committed executable before overwriting it: manifest hash and
-size, embedded build identity, bundled backend/frontend bytes, the release-pair
-diff rule, and a frozen self-test all have to pass. Release frontend builds use
+manifest after packaging. Both are ignored local outputs and are uploaded together
+as Release assets, never committed. The default channel is `main` (latest stable
+Release); `TASKNOOK_UPDATE_CHANNEL=dev` uses the optional manually maintained
+`desktop-dev` prerelease. CI publishes stable main builds only. Never infer a
+channel from the checkout branch. Older builds following the raw repository feed
+need one manual download from Releases. Until the first successful main CI run,
+the new feed/download will be unavailable; existing apps still work offline.
+CI verifies the fresh executable: manifest hash and size, embedded identity,
+source fingerprint, bundled backend/frontend bytes and isolated frozen self-test.
+The release job consumes that exact build after every CI job passes, refuses a
+superseded main commit and publishes both assets to a unique per-run tag.
+Only the release job receives contents-write permission; PR builds never publish.
+Release frontend builds use
 Node 20 (`frontend/.nvmrc` and `package.json`); a different toolchain may produce
 different Vite chunks and should be rebuilt with the supported version.
 `.gitattributes` also pins text working copies to LF, except the Windows
@@ -1609,16 +1623,11 @@ running `git commit` yourself.
   marks it, so move the star if you move the default) and a test asserts it
   survives validation with every item intact — a starter room that quietly
   loses furniture on first paint is the worst possible first impression.
-  **Two of the four facings are free; the other two are drawn.** Rot 0 and 1
-  are one sprite (a screen mirror IS a grid transpose), but the half turn to 2
-  is `scale(-1,-1)` on screen — the sprite upside down — so the away-facing
-  pair needs REAL back-view artwork. Seating that has it is marked
-  `backView: true` (sofa, armchair, chair, deskchair, bench) and gets all
-  four; everything else stays two-way, and `rotationsFor` / `normalizeRot` are
-  what guarantee a rot an item can't be *drawn* in never reaches the renderer.
-  Wall decor is always two-way — there `rot` picks the wall, not a facing.
-  This is why the café's chairs can finally sit ACROSS a table from each other
-  (`rot: 2` on the near one) instead of both being tucked behind it. **The scene is full-bleed, not a card**: the SVG fills the
+  **Furniture facings use the complete model.** Ground GLBs have four saved
+  directions, including actual rear geometry. `backView` describes only the
+  fallback SVG artwork; it does not restrict the production GLB. Wall decor
+  keeps two mounting sides; customized actors keep their existing pose system.
+  See [the direction contract](../docs/ROOM_LAYOUT_DIRECTIONS.md). **The scene is full-bleed, not a card**: the SVG fills the
   viewport and a camera flies over it — wheel zoom anchored at the cursor,
   drag-on-empty-space pans, double-click recenters, all plain viewBox math
   (`tasknook.isoView`, clamped so the room's centre can't leave the view).
@@ -1639,9 +1648,9 @@ running `git commit` yourself.
   the monitor all call it — the unit's set was visibly plainer than the
   standalone TV the moment that existed. `tv` and `laptop` are placeable
   and `stacks`, as well as being parts of `tvunit` and `desk`: what sits ON
-  furniture should be movable. A desk therefore still draws its own laptop,
-  so putting a second one on it doubles up — splitting that out would
-  change how three shipped presets look, which is why it hasn't been done.
+  furniture should be movable. A bare desk receives the laptop GLB; an
+  independently placed computer or laptop equips it and suppresses that built-in
+  accessory. `resolveWorkstations` shares the hand-contact contract with rendering.
   **Thematic sets get their OWN picker section** (kitchen, food & drink, and one
   per season: autumn, winter, spring). Seven seasonal pieces scattered alphabetically through a 130-item
   catalog are seven unrelated things; under one heading they read as a set and
@@ -1769,37 +1778,33 @@ running `git commit` yourself.
   no word, which reads as data loss rather than as a consequence of the action.
   They now compare placement counts and `showToast` the difference, same rule
   as the item cap.
-  **Every sprite is hand-drawn SVG again — the Kenney PNG renders are GONE**
-  (see `docs/archive/RENDERER-EVALUATION-2026-08-19.md` for renderer history): the kit was TRUE
-  isometric (0.5774 base) vs this room's 2:1 dimetric (0.5), so every PNG sat
-  ~15% tall of its tile; raster blurred under the viewBox camera's zoom; and
-  a PNG can't read `--tint` (30 committed colourway files to fake four fixed
-  colours on three items). Drawing from `project()` fixes all three by
-  construction. That lesson generalises — see docs/MODELING_ROADMAP.md
-  (2026-08-19): pre-rendered sprites are ruled out for CHARACTERS too
-  (continuous body sliders + six live hex channels + per-limb CSS animation
-  each individually disqualify); the long-term "actual modelling" path is
-  runtime three.js gated behind a cohesion spike, and the shipped
-  short-term answer is the SOFT-VOLUME pass (`character/volume.jsx`) — a
-  sphere/cylinder gradient of translucent GLINT/SHADE stops under the cel
-  marks, on the resident's head and torso in every view and on every pet
-  mass. Two rules it lives by: deltas stay SUBTLE (the furniture is
-  deliberately flat, and a figure shaded much softer than its sofa reads as
-  pasted from another kit), and NEVER SVG filters (feGaussianBlur forces
-  per-frame re-rasterization under animation — the CPU bill the memo'd
-  scene exists to avoid). Gradient ids are per-instance via useId, same as
-  the print clipPath.
-  **Rotation** (`rot: 0-3`, quarter turns anticlockwise; the ⟳ button cycles
-  through however many the item has). ODD turns are a screen-mirror
-  `scale(-1,1)` about the origin, which IS a grid transpose, so `footOf`
-  transposes the footprint on 1 and 3 and everything (clamp, depth, highlight)
-  flows from that; a half turn covers the SAME tiles and only changes which
-  way the thing looks. The sprite gets `back` for rot ≥ 2 and draws its real
-  back view — the near-edge parts are painted LAST there, since a backrest
-  that was behind the seat is now in front of it. `rot` is stored only when
-  non-zero. The backend bounds it to 0-3 and nothing more: which items have
-  four facings is artwork knowledge, so `normalizeRot` on the client is what
-  folds an unsupported turn back to a drawable one.
+  **The isometric game uses authored GLB furniture with customized SVG actors.**
+  All 182 furniture/prop keys render through one shared, demand-driven Three.js
+  renderer; transparent images enter the existing SVG scene and depth order.
+  `prototypes/furniture/src/models/` owns construction and exported assets;
+  `catalogRenderer.js` owns rendering and `catalogImageCache.js` owns image leases.
+  Default pieces load their GLB; resized furniture uses the same shared builders.
+  Characters and pets retain their parametric SVGs for wardrobe, body sliders,
+  growth and animated poses. Earlier SVG furniture remains an explicit loading/
+  graphics-failure fallback. See [the integration contract](../docs/ROOM_MODEL_INTEGRATION.md)
+  and [authoring approach](../docs/CATALOG_3D_APPROACH.md). The old Kenney raster
+  evaluation is historical, not a restriction on the current renderer.
+  Actor shading stays subtle beside the furniture and uses instance-scoped
+  gradients, never SVG blur filters under animation.
+  **Rotation** retains saved `rot` values 0–3. Odd turns transpose the grid
+  footprint; the rear pair uses actual rear GLB geometry. Ground furniture has
+  four facings; wall mounts and customized SVG actors retain two. `normalizeRot`
+  enforces that vocabulary. `catalogProjection.js` and `furnitureFacing.js` own
+  the matching transform/direction contract; fallback sprites use mirrored front
+  and authored back views. `rot` is omitted at zero and bounded by the backend.
+  Decorate is a draft session: Save confirms both layouts and their mirrors; Cancel
+  restores the entry snapshot. Each isometric item is held until Place confirms it or item Cancel restores it.
+  Move, turn and resize may preview an intersection; Place creates one undo step.
+  Room Save refuses held items. Placement and final Save share the intersection rule in `lib/isoRoom.js`: new
+  solid overlaps cannot be committed, while intentional surface/rug layering remains.
+  Floor-edge turns may relocate onto clear floor. Supported equipment and chair
+  occupants travel with their support; shared-rug sitters retain separate local
+  positions and render at their chosen spots rather than the rug's centre.
   **Wall items** (`wall: true` — frame, wallshelf, mirror): sprites are drawn
   for the RIGHT wall inside a `skewY(+26.565°)` group (that angle is
   `atan(TILE_H / TILE_W)`); `rot` picks the wall (0 = right, pinned `gy: 0`;

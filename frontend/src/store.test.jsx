@@ -10,7 +10,7 @@ vi.mock("./services/api", () => ({
   getToken: () => "test-token", setToken: vi.fn(), setReauthorizer: vi.fn(),
   api: Object.fromEntries([
     "me", "listTasks", "stats", "listFriends", "sessionDays", "listEvents", "listChats",
-    "getRoom", "saveRoom", "getProfile", "saveProfile", "updateTask", "createTask", "deleteTask", "archiveTask", "reorderTasks", "renameTaskGroup", "createEvent", "deleteEvent", "addFriend", "removeFriend", "sendMessage", "openChat", "deleteChat", "friendRoom",
+    "getRoom", "saveRoom", "listRoomDesigns", "createRoomDesign", "updateRoomDesign", "deleteRoomDesign", "getProfile", "saveProfile", "updateTask", "createTask", "deleteTask", "archiveTask", "reorderTasks", "renameTaskGroup", "createEvent", "deleteEvent", "addFriend", "removeFriend", "sendMessage", "openChat", "deleteChat", "friendRoom",
   ].map((name) => [name, vi.fn()])),
 }));
 
@@ -54,6 +54,7 @@ beforeEach(() => {
   api.stats.mockResolvedValue({ tasksTotal: 1, tasksDone: 0 });
   for (const key of ["listFriends", "listEvents", "listChats"]) api[key].mockResolvedValue([]);
   api.sessionDays.mockResolvedValue({});
+  api.listRoomDesigns.mockResolvedValue({ designs: [], limit: 20, nameLimit: 40 });
   api.getRoom.mockResolvedValue({ placements: [] });
   api.saveRoom.mockResolvedValue({});
   api.getProfile.mockResolvedValue({});
@@ -111,6 +112,20 @@ it('keeps refused turns and desk shrinks out of room state and undo history', as
   expect(store.isoRoom).toBe(before);
   expect(store.canUndoRoomEdit).toBe(false);
   expect(store.canRedoRoomEdit).toBe(false);
+});
+
+it('refuses a furniture turn into a cabinet and allows it after the cabinet moves', async () => {
+  const shelf = { id: 'shelf', item: 'bookshelf', gx: 1, gy: 1, dimensions: { w: 3, d: .5 } };
+  const cabinet = { id: 'cabinet', item: 'wardrobe', gx: 1, gy: 2 };
+  api.getRoom.mockResolvedValue({ placements: [], iso: { version: 2, w: 8, d: 8, placements: [shelf, cabinet] } });
+  await boot();
+  await waitFor(() => expect(store.isoRoom.placements).toEqual([shelf, cabinet]));
+  act(() => store.rotateIsoItem('shelf'));
+  expect(store.isoRoom.placements).toEqual([shelf, cabinet]);
+  expect(store.toast.message).toMatch(/No room to turn/);
+  act(() => store.moveIsoItem('cabinet', 5, 2));
+  act(() => store.rotateIsoItem('shelf'));
+  expect(store.isoRoom.placements).toEqual([{ ...shelf, rot: 1 }, { ...cabinet, gx: 5 }]);
 });
 
 describe("domain subscriptions", () => {

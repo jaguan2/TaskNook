@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { CatalogModelStatus } from './components/IsoCatalogModel';
 import RoomLoadingScreen from './components/RoomLoadingScreen';
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeft, Sofa, X } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
 import {
   useProfileStore,
   useRoomStore,
@@ -120,7 +120,7 @@ export default function App() {
     cottageView,
     roomPlacements,
     roomEditMode,
-    setRoomEditMode,
+    setRoomEditMode, roomEditDirty, roomEditSaving, roomEditConflictIds, pendingIsoItemId, isoPlacementError, placeIsoItem, cancelIsoPlacement, saveRoomEdit, cancelRoomEdit,
     moveRoomItem,
     duplicateRoomItem,
     removeRoomItem,
@@ -445,6 +445,9 @@ export default function App() {
                 key="home"
                 size={homeScene.layout}
                 placements={homeScene.layout.placements}
+                conflictIds={roomEditConflictIds}
+                pendingItemId={pendingIsoItemId} placementError={isoPlacementError}
+                onPlaceItem={placeIsoItem} onCancelPlacement={cancelIsoPlacement}
                 editMode={roomEditMode && !widgetMode}
                 timeOfDay={timeOfDay}
                 weather={weatherMode}
@@ -566,13 +569,10 @@ export default function App() {
 
       {/* Editor controls keep a labelled exit and recovery actions visible. */}
       <AnimatePresence>
-        {roomEditMode && !widgetMode && !visiting && !commonRoom && (isoPreview ? <DecorateToolbar
-          onBrowse={openFurnitureCatalog} onDone={() => setRoomEditMode(false)}
-          onUndo={undoRoomEdit} onRedo={redoRoomEdit} canUndo={canUndoRoomEdit} canRedo={canRedoRoomEdit} /> :
-          <motion.button initial={{ y: 24, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 24, opacity: 0 }}
-            onClick={() => setRoomEditMode(false)} className="room-action-chip pill glass absolute z-30 flex h-11 items-center gap-1.5 px-4 text-sm font-semibold text-glow shadow-soft hover:bg-white/10">
-            <Sofa size={15} /> Done decorating
-          </motion.button>)}
+        {roomEditMode && !widgetMode && !visiting && !commonRoom && <DecorateToolbar
+          onBrowse={openFurnitureCatalog} onSave={saveRoomEdit} onCancel={cancelRoomEdit}
+          dirty={roomEditDirty} saving={roomEditSaving}
+          onUndo={undoRoomEdit} onRedo={redoRoomEdit} canUndo={isoPreview && canUndoRoomEdit} canRedo={isoPreview && canRedoRoomEdit} />}
       </AnimatePresence>
 
       {/* The bottom-right rail is fixed in the same lane as a newly-opened
@@ -632,6 +632,7 @@ export default function App() {
               title={t(Def.titleKey)}
               subtitle={t(Def.subtitleKey)}
               pinned={pinned}
+              reduceMotion={reduceMotion}
               onTogglePin={() => togglePin(key)}
               onClose={() => closePanel(key)}
               offset={i * 28}

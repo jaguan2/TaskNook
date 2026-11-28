@@ -1,3 +1,4 @@
+import { saveDecoration } from './decoration-helpers.mjs';
 import { expect, test } from '@playwright/test';
 test.use({ actionTimeout: 10000 });
 
@@ -58,7 +59,7 @@ async function digest(locator) {
   });
 }
 
-test('bed drag rebuilds its model, saves once on release, and keeps colours and sleeper at every facing', async ({ page, request }, info) => {
+test('bed drag rebuilds its draft model, persists with Save, and keeps colours and sleeper at every facing', async ({ page, request }, info) => {
   test.setTimeout(180000);
   const colors = { frame: '#885533', sheets: '#d8b8a8', pillows: '#d891a9' };
   const saved = await setup(page, request, [
@@ -76,6 +77,7 @@ test('bed drag rebuilds its model, saves once on release, and keeps colours and 
   await expect(model(page)).toHaveAttribute('data-model-dimensions', '2x2');
   expect((await saved()).find(p => p.id === 'bed').dimensions).toEqual({ w: 1, d: 2 });
   await page.mouse.up();
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'bed').dimensions).toEqual({ w: 2, d: 2 });
   await ready(page);
   expect(await digest(model(page))).not.toBe(original);
@@ -86,10 +88,12 @@ test('bed drag rebuilds its model, saves once on release, and keeps colours and 
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowDown');
   await expect(model(page)).toHaveAttribute('data-model-dimensions', '2.5x2.5');
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'bed').dimensions).toEqual({ w: 2.5, d: 2.5 });
   await beginDrag(page, 1.5, 1.5);
   await expect(model(page)).toHaveAttribute('data-model-dimensions', '4x4');
   await page.mouse.up();
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'bed').dimensions).toEqual({ w: 4, d: 4 });
   await ready(page);
   for (const facing of ['east', 'north', 'west', 'south']) {
@@ -101,10 +105,12 @@ test('bed drag rebuilds its model, saves once on release, and keeps colours and 
     await ready(page);
     await page.screenshot({ path: info.outputPath(`bed-4x4-${facing}.png`) });
   }
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'bed').rot || 0).toBe(0);
   expect((await saved()).find(p => p.id === 'bed')).toMatchObject({ colors, tint: '#506b9c' });
   expect(await digest(comparison)).toBe(unchanged);
   expect((await saved()).filter(p => p.item === 'bed')).toHaveLength(2);
+  await saveDecoration(page);
   await page.reload();
   await expect(model(page)).toHaveAttribute('data-model-dimensions', '4x4');
   await ready(page);
@@ -117,6 +123,7 @@ test('bed drag rebuilds its model, saves once on release, and keeps colours and 
   await grip(page).focus();
   await page.keyboard.press('Home');
   await expect(model(page)).toHaveAttribute('data-model-source', 'glb', { timeout: 60000 });
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'bed').dimensions).toBeUndefined();
   expect((await saved()).find(p => p.id === 'bed').colors).toEqual(colors);
   await ready(page);
@@ -129,7 +136,7 @@ test('bed drag rebuilds its model, saves once on release, and keeps colours and 
   await page.screenshot({ path: info.outputPath('bed-original-compact-window.png') });
 });
 
-test('blocked sizes stop at clear floor and cancelled drags do not save', async ({ page, request }) => {
+test('blocked sizes remain previews until cancelled or made clear and cancelled drags do not save', async ({ page, request }) => {
   const saved = await setup(page, request, [
     { id: 'bed', item: 'bed', gx: 1, gy: 1, dimensions: { w: 1, d: 2 } },
     { id: 'obstacle', item: 'wardrobe', gx: 3.5, gy: 1 },
@@ -145,9 +152,14 @@ test('blocked sizes stop at clear floor and cancelled drags do not save', async 
   // Go beyond the wardrobe after reaching a valid preview size.
   await page.mouse.move(points[1].x + 100, points[1].y + 50);
   await expect(page.locator('[data-resize-label="bed"]')).toHaveText('No space');
-  await expect(model(page)).toHaveAttribute('data-model-dimensions', '2x2');
+  await expect(model(page)).toHaveAttribute('data-model-dimensions', '4x2');
   await page.mouse.up();
+  await expect(page.getByRole('button', { name: 'Place item', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Cancel placement', exact: true }).click();
+  await beginDrag(page, 1, 0); await page.mouse.up();
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'bed').dimensions).toEqual({ w: 2, d: 2 });
+  await saveDecoration(page);
   await page.reload();
   await expect(model(page)).toHaveAttribute('data-model-dimensions', '2x2');
   await ready(page);

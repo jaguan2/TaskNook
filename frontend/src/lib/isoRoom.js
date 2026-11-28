@@ -234,9 +234,10 @@ export function seatedPlacement(persona, seat) {
   const seatShift = seat.placement.item === 'deskchair' ? 0 : .15;
   const shift = (away ? -seatShift : seatShift) + (away ? extraDepth : -extraDepth);
   const alongGx = seatFacing % 2 === 1;
+  // Shared soft ground preserves each sitter's chosen spot, not one centre.
   return {
-    gx: seat.placement.gx + sf[0] / 2 - pf[0] / 2 + (alongGx ? shift : 0),
-    gy: seat.placement.gy + sf[1] / 2 - pf[1] / 2 + (alongGx ? 0 : shift),
+    gx: seat.soft ? persona.gx : seat.placement.gx + sf[0] / 2 - pf[0] / 2 + (alongGx ? shift : 0),
+    gy: seat.soft ? persona.gy : seat.placement.gy + sf[1] / 2 - pf[1] / 2 + (alongGx ? 0 : shift),
     _seat: seat.height,
     _seatId: seat.placement.id,
     // A resident inherits the chair's grid transpose, not their old standing
@@ -262,7 +263,7 @@ export function seatedPlacement(persona, seat) {
     _facing: seat.soft ? "front" : away ? "back" : "front",
     // Lying figures rest above the support surface. Near headboards and the
     // duvet have their own foreground cover; a whole chair cannot cover them.
-    _depth: isoDepth(seat.placement) + (away && !seat.lie ? -0.01 : 0.01),
+    _depth: seat.soft ? isoDepth(persona) : isoDepth(seat.placement) + (away && !seat.lie ? -0.01 : 0.01),
   };
 }
 
@@ -652,48 +653,107 @@ function collisionPlacement(placement, placements) {
   return { ...placement, gx: at.gx, gy: at.gy - 0.1 };
 }
 
-/** Validate the resulting group, including pairs of carried props. Existing
- * intentional overlap may improve, while new intersections are refused. */
-function replacementIsClear(before, after, support, attached) {
-  const changed = new Set([support.id, ...attached.keys()]);
+/** Report new solid intersections in a complete draft. Existing authored
+ * overlaps may remain; rugs, wall mounts and real supports are intentional. */
+export function isoPlacementConflicts(before, after) {
   const old = new Map(before.map(p => [p.id, collisionPlacement(p, before)]));
   const placed = after.map(p => collisionPlacement(p, after));
-  const replacement = after.find(p => p.id === support.id);
-  const restingOn = surfaceFor(replacement, after)?.placement.id || seatFor(replacement, after)?.placement.id;
+  const supports = new Map(after.map(p => [p.id, surfaceFor(p, after)?.placement.id || seatFor(p, after)?.placement.id]));
+  const conflicts = [];
   for (let i = 0; i < placed.length; i++) for (let j = i + 1; j < placed.length; j++) {
-    const a = placed[i], b = placed[j];
-    if (!changed.has(a.id) && !changed.has(b.id)) continue;
-    const ai = ISO_ITEMS[a.item], bi = ISO_ITEMS[b.item];
+    const a = placed[i], b = placed[j], ai = ISO_ITEMS[a.item], bi = ISO_ITEMS[b.item];
     if (!ai || !bi || ai.wall || bi.wall || (ai.layer || 0) < 0 || (bi.layer || 0) < 0) continue;
-    // Support/occupant and support/surface relationships are intentional.
-    if (a.id === support.id && (attached.has(b.id) || b.id === restingOn)) continue;
-    if (b.id === support.id && (attached.has(a.id) || a.id === restingOn)) continue;
-    if (overlapArea(a, b) > overlapArea(old.get(a.id), old.get(b.id)) + 1e-8) return false;
+    if (supports.get(a.id) === b.id || supports.get(b.id) === a.id) continue;
+    const previous = old.has(a.id) && old.has(b.id) ? overlapArea(old.get(a.id), old.get(b.id)) : 0;
+    if (overlapArea(a, b) > previous + 1e-8) conflicts.push([a, b]);
   }
-  return true;
+  return conflicts;
 }
 
-/** A floor-valid turn stays in place or is refused on collision. Preserve the
+export function placementFloorFree(p, layout) {
+  if (!ISO_ITEMS[p.item]?.wall) return footprintFree(p.gx, p.gy, footOf(p), layout);
+  const at = clampIsoPlacement(p, p.gx, p.gy, layout);
+  return at.gx === p.gx && at.gy === p.gy;
+}
+
+export function roomDraftError(before, after) {
+  const stranded = after.placements.find(p => !placementFloorFree(p, after));
+  if (stranded) return `Move ${ISO_ITEMS[stranded.item].label} onto clear floor before saving.`;
+  const conflict = isoPlacementConflicts(before.placements, after.placements)[0];
+  return conflict ? `${ISO_ITEMS[conflict[0].item].label} overlaps ${ISO_ITEMS[conflict[1].item].label} — move one before saving.` : null;
+}
+
+/** Preview a turn even across furniture; final Save checks intersections. Preserve the
  * existing nearest-clear-floor fallback when an irregular floor forces a move. */
+function fitIsoRotation(placements, id, direction, size) {
+  const next = previewIsoRotation(placements, id, direction, size);
+  if (!next) return null;
+  const support = placements.find(p => p.id === id), turned = next.find(p => p.id === id);
+  if (ISO_ITEMS[support.item].wall || footprintFree(turned.gx, turned.gy, footOf(turned), size)) return next;
+  const attached = supportedItems(placements, support);
+  const others = placements.filter(p => p.id !== id && !attached.has(p.id));
+  const spot = findFreeSpot(support, turned.rot || 0, size, turned.gx, turned.gy, others);
+  return spot ? replaceFurniturePlacement(placements, support, { ...turned, ...spot }) : null;
+}
+
+/** Placement outside a draft still refuses new solid intersections. */
 export function rotateIsoPlacements(placements, id, direction, size) {
-  const support = placements.find(p => p.id === id), item = ISO_ITEMS[support?.item];
-  if (!item) return null;
+  const next = fitIsoRotation(placements, id, direction, size);
+  return next && !isoPlacementConflicts(placements, next).length ? next : null;
+}
+
+export function previewIsoRotation(placements, id, direction, size) {
+  const support = placements.find(p => p.id === id);
+  if (!support) return null;
   const rot = normalizeRot(support.item, (support.rot || 0) + (direction < 0 ? -1 : 1));
-  if (rot === (support.rot || 0)) return placements;
   const { rot: _old, ...rest } = support;
   const turned = { ...rest, ...(rot && { rot }), ...clampIsoPlacement(support, support.gx, support.gy, size, rot) };
-  const carries = !item.wall && (item.layer || 0) >= 0;
-  const attached = carries ? supportedItems(placements, support) : new Map();
-  const at = replacement => {
-    if (!item.wall && !footprintFree(replacement.gx, replacement.gy, footOf(replacement), size)) return null;
-    const next = carries ? replaceFurniturePlacement(placements, support, replacement)
-      : placements.map(p => p.id === id ? replacement : p);
-    return !carries || replacementIsClear(placements, next, support, attached) ? next : null;
-  };
-  if (item.wall || footprintFree(turned.gx, turned.gy, footOf(turned), size)) return at(turned);
-  const others = placements.filter(p => p.id !== id && !attached.has(p.id));
-  const spot = findFreeSpot(support, rot, size, turned.gx, turned.gy, others);
-  return spot ? at({ ...turned, ...spot }) : null;
+  return !ISO_ITEMS[support.item].wall && (ISO_ITEMS[support.item].layer || 0) >= 0
+    ? replaceFurniturePlacement(placements, support, turned)
+    : placements.map(p => p.id === id ? turned : p);
+}
+
+/** Geometry-only previews may intersect objects or floor cut-outs. Place
+ * validates the complete carried group before it enters room history. */
+export function previewIsoMove(placements, id, gx, gy, size) {
+  const original = placements.find(p => p.id === id);
+  if (!original || !Number.isFinite(gx) || !Number.isFinite(gy)) return null;
+  const at = clampIsoPlacement(original, gx, gy, size);
+  if (original.gx === at.gx && original.gy === at.gy) return placements;
+  return replaceFurniturePlacement(placements, original, { ...original, ...at });
+}
+
+export function previewIsoResize(placements, id, value, origin) {
+  const support = placements.find(p => p.id === id);
+  if (!support || !RESIZABLE_FURNITURE[support.item]) return null;
+  const dimensions = cleanFurnitureDimensions(support.item, value);
+  if (value != null && !dimensions) return null;
+  if (origin && (!Number.isFinite(origin.gx) || !Number.isFinite(origin.gy))) return null;
+  const old = cleanFurnitureDimensions(support.item, support.dimensions);
+  if ((dimensions ? old?.w === dimensions.w && old?.d === dimensions.d : !support.dimensions)
+    && (origin?.gx ?? support.gx) === support.gx && (origin?.gy ?? support.gy) === support.gy) return placements;
+  const { dimensions: _old, ...rest } = support;
+  return replaceFurniturePlacement(placements, support, { ...rest, ...(origin || {}), ...(dimensions && { dimensions }) });
+}
+
+/** A supported prop must not acquire more overhang when its parent shrinks. */
+export function furniturePlacementError(before, after) {
+  const error = roomDraftError(before, after);
+  if (error) return error.replace('before saving', 'before placing');
+  for (const support of before.placements) {
+    const next = after.placements.find(p => p.id === support.id);
+    if (!next) continue;
+    const oldFoot = footOf(support), foot = footOf(next);
+    for (const [id, attachment] of supportedItems(before.placements, support)) {
+      if (!attachment.at) continue;
+      const p = before.placements.find(p => p.id === id), moved = after.placements.find(p => p.id === id);
+      if (!moved) continue;
+      const oldPropFoot = footOf(p), propFoot = footOf(moved);
+      if (propFoot.some((span, axis) => Math.max(0, span - foot[axis]) > Math.max(0, oldPropFoot[axis] - oldFoot[axis]) + 1e-8))
+        return `Leave enough space for ${ISO_ITEMS[p.item].label} on ${ISO_ITEMS[support.item].label}.`;
+    }
+  }
+  return null;
 }
 
 /** A move is a preview until release. Existing overlaps may improve, while
@@ -719,7 +779,7 @@ export function moveIsoPlacements(placements, id, gx, gy, size) {
     if (surface && (p.id === surface.placement.id || !other.stacks)) return false;
     return overlapArea(moved, p) > overlapArea(original, p) + 1e-8;
   })) return null;
-  return replacementIsClear(placements, next, original, attached) ? next : null;
+  return !isoPlacementConflicts(placements, next).length ? next : null;
 }
 
 /** Copies furniture customization and size, giving it a new identity and a
@@ -781,14 +841,15 @@ export function resizeIsoPlacements(placements, id, value, size, origin) {
     return overlapArea(resized, p) > overlapArea(support, p) + 1e-8;
   })) return null;
   const next = replaceFurniturePlacement(placements, support, resized);
-  return replacementIsClear(placements, next, support, attachments) ? next : null;
+  return !isoPlacementConflicts(placements, next).length ? next : null;
 }
 
 function supportedItems(placements, support) {
   const attached = new Map();
   for (const p of placements) {
     if (p.id === support.id) continue;
-    if (seatFor(p, placements)?.placement.id === support.id) attached.set(p.id, { seated: true });
+    const seat = seatFor(p, placements);
+    if (seat?.placement.id === support.id) attached.set(p.id, { seat });
     const on = surfaceFor(p, placements);
     if (on?.placement.id === support.id) attached.set(p.id, { at: stackedPlacement(p, on) });
   }
@@ -813,13 +874,16 @@ export function replaceFurniturePlacement(placements, support, replacement) {
     const attachment = occupants.get(p.id);
     if (!attachment) return p;
     const pf = footOf(p);
-    if (attachment.seated) return { ...p, gx: snapHalf(replacement.gx + (foot[0] - pf[0]) / 2), gy: snapHalf(replacement.gy + (foot[1] - pf[1]) / 2) };
+    if (attachment.seat && !attachment.seat.soft) return { ...p, gx: snapHalf(replacement.gx + (foot[0] - pf[0]) / 2), gy: snapHalf(replacement.gy + (foot[1] - pf[1]) / 2) };
     const oldRot = support.rot || 0, newRot = replacement.rot || 0;
-    const [x, y] = orientSupportPoint(attachment.at.gx - support.gx + pf[0] / 2,
-      attachment.at.gy - support.gy + pf[1] / 2, oldFoot[0], oldFoot[1], oldRot);
+    const at = attachment.at || p;
+    const [x, y] = orientSupportPoint(at.gx - support.gx + pf[0] / 2,
+      at.gy - support.gy + pf[1] / 2, oldFoot[0], oldFoot[1], oldRot);
     const relativeFoot = footOf(p, (p.rot || 0) ^ oldRot);
     const keep = (v, span, part) => part >= span ? span / 2 : Math.min(Math.max(v, part / 2), span - part / 2);
-    const [gx, gy] = orientSupportPoint(keep(x, width, relativeFoot[0]), keep(y, depth, relativeFoot[1]), width, depth, newRot);
+    // Floor sitters need only their centre over the rug; keep edge positions.
+    const [gx, gy] = orientSupportPoint(attachment.seat?.soft ? x : keep(x, width, relativeFoot[0]),
+      attachment.seat?.soft ? y : keep(y, depth, relativeFoot[1]), width, depth, newRot);
     const rot = normalizeRot(p.item, (p.rot || 0) ^ oldRot ^ newRot);
     const movedFoot = footOf(p, rot), { rot: _old, ...rest } = p;
     return { ...rest, ...(rot && { rot }), gx: snapHalf(replacement.gx + gx - movedFoot[0] / 2),

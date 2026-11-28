@@ -3,7 +3,20 @@ import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import Dock from "./Dock";
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); localStorage.clear(); });
+
+it('expands the same menu control and retains its navigation buttons', () => {
+  render(<Dock active={['tasks']} onSelect={vi.fn()} />);
+  const toggle = screen.getByRole('button', { name: 'Collapse menu' });
+  const tasks = screen.getByRole('button', { name: 'Tasks', pressed: true });
+  toggle.focus();
+  fireEvent.click(toggle);
+  expect(screen.queryByRole('button', { name: 'Tasks' })).toBeNull();
+  expect(document.activeElement).toBe(toggle);
+  expect(screen.getByRole('button', { name: 'Open menu' })).toBe(toggle);
+  fireEvent.click(toggle);
+  expect(screen.getByRole('button', { name: 'Tasks', pressed: true })).toBe(tasks);
+});
 
 it('hides disabled challenges while keeping Settings available to restore them', () => {
   const { rerender } = render(<Dock active={[]} onSelect={vi.fn()} challengesEnabled={false} />);

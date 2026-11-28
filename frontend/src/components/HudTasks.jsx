@@ -1,5 +1,5 @@
 import { useI18n } from "../i18n/I18nProvider";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import {
   CalendarClock,
   GripVertical,
@@ -13,6 +13,8 @@ import { useSystemStore, useTaskStore } from "../store";
 import { useArmed } from "../hooks/useArmed";
 import { toISO } from "../lib/dates";
 import ConfirmDialog from "./ConfirmDialog";
+import Expandable from './Expandable';
+import { useSelectionFeedback } from '../hooks/useSelectionFeedback';
 
 // The top-right to-do list sits on a content-sized frosted surface so room
 // artwork cannot compete with its text. Checked tasks stay visible, crossed out;
@@ -186,6 +188,7 @@ function Row({
 }) {
   const { t: ui } = useI18n();
   const expanded = expandedId === task.id;
+  const selectedRef = useSelectionFeedback(activeTaskId === task.id);
   // A deadline that has passed (or lands today) is the only thing in the list
   // allowed to shout. Compared as LOCAL date strings, never a UTC timestamp —
   // the same rule the calendar follows, and both are plain YYYY-MM-DD so a
@@ -194,6 +197,7 @@ function Row({
   return (
     <>
     <div
+      ref={selectedRef}
       draggable={draggableRow}
       onDragStart={() => onDragStartRow(section, index)}
       onDragOver={(e) => e.preventDefault()}
@@ -322,6 +326,11 @@ export default function HudTasks({ onOpenTasks }) {
   } = useTaskStore();
   const { showToast } = useSystemStore();
   const [draft, setDraft] = useState("");
+  const [addVersion, setAddVersion] = useState(0);
+  const addRef = useSelectionFeedback(addVersion);
+  const groupId = useId();
+  const groupButtonRef = useRef(null);
+  const skipGroupBlur = useRef(false);
   const [draftGroup, setDraftGroup] = useState("");
   const [groupDraft, setGroupDraft] = useState(null); // null = closed, "" = typing
   const [renamingGroup, setRenamingGroup] = useState(null);
@@ -357,6 +366,7 @@ export default function HudTasks({ onOpenTasks }) {
     setDraft("");
     try {
       await addTask({ name, duration: 25, priority: "medium", group: draftGroup || null });
+      setAddVersion(value => value + 1);
     } catch (err) {
       console.error("Quick-add failed:", err);
       setDraft(name); // give the typed text back instead of eating it
@@ -366,6 +376,7 @@ export default function HudTasks({ onOpenTasks }) {
 
   const submitGroup = (e) => {
     e.preventDefault();
+    if (skipGroupBlur.current) { skipGroupBlur.current = false; return; }
     const name = (groupDraft || "").trim();
     if (name) addTaskGroup(name);
     setGroupDraft(null);
@@ -431,27 +442,39 @@ export default function HudTasks({ onOpenTasks }) {
           </span>
         </p>
         <div className="flex items-center gap-1">
-          {groupDraft === null ? (
+          <div className="rounded-lg transition-colors focus-within:bg-white/5">
             <button
-              onClick={() => setGroupDraft("")}
+              onClick={() => { skipGroupBlur.current = false; setGroupDraft(""); }}
               title={ui("hud.newGroup")}
+              aria-label={ui("hud.newGroup")}
+              ref={groupButtonRef} aria-expanded={groupDraft !== null} aria-controls={groupId}
               className="pill flex items-center gap-0.5 px-2 py-0.5 text-xs text-petal/60 hover:bg-white/10 hover:text-petal"
             >
               <Plus size={11} /> {ui("hud.group")}
             </button>
-          ) : (
+          <Expandable open={groupDraft !== null} id={groupId}>
+          {groupDraft !== null && (
             <form onSubmit={submitGroup}>
               <input
                 autoFocus
                 value={groupDraft}
                 onChange={(e) => setGroupDraft(e.target.value)}
                 onBlur={submitGroup}
+                onKeyDown={event => {
+                  if (event.key !== 'Escape') return;
+                  event.stopPropagation();
+                  skipGroupBlur.current = true;
+                  setGroupDraft(null);
+                  groupButtonRef.current?.focus();
+                }}
                 maxLength={60}
                 placeholder={ui("hud.groupName")}
                 className="w-24 rounded-lg bg-white/10 px-2 py-0.5 text-xs text-cream placeholder:text-petal/40 outline-none"
               />
             </form>
           )}
+          </Expandable>
+          </div>
           <button
             onClick={onOpenTasks}
             title={ui("hud.manager")}
@@ -557,7 +580,7 @@ export default function HudTasks({ onOpenTasks }) {
         ))}
       </div>
 
-      <form onSubmit={submit} className="mt-1 flex items-center gap-1 border-t border-white/10 px-1 pt-1.5">
+      <form ref={addRef} onSubmit={submit} className="mt-1 flex items-center gap-1 border-t border-white/10 px-1 pt-1.5">
         <input
           value={draft}
           onChange={(e) => setDraft(e.target.value)}

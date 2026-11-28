@@ -1,3 +1,4 @@
+import { saveDecoration } from './decoration-helpers.mjs';
 import { expect, test } from "@playwright/test";
 
 test('resting pets have connected floor poses in both room orientations without entering decorate mode', async ({ page, request }, info) => {
@@ -82,6 +83,7 @@ test("adopted pets retain their traits, pause independently, and grow while clos
   await card.getByRole("group", { name: "Body form", exact: true })
     .getByRole("button", { name: "Round", exact: true }).click();
   await card.getByRole("slider", { name: "Pet adult size" }).fill("0.83");
+  await saveDecoration(page);
   await expect.poll(async () => (await room()).iso.placements.find(p => p.name === "Sprout"))
     .toMatchObject({ petSize: 0.83, petForm: "round", growth: { startedAt: null } });
   const saved = await room();

@@ -1,3 +1,4 @@
+import { saveDecoration } from './decoration-helpers.mjs';
 import { expect, test } from '@playwright/test';
 import { PRESETS, presetPlacements, ITEMS, COTTAGE_FRAME } from '../frontend/src/lib/room.js';
 import en from '../frontend/src/i18n/locales/en.js';
@@ -40,6 +41,7 @@ test('all seven classic presets have readable activity groups and complete furni
     await roomPanel(page).getByRole('button', { name: preset.label, exact: true }).click();
     await closeRoom(page);
     await expect(scene(page).locator('[data-cottage-placement]')).toHaveCount(preset.placements.length);
+    await saveDecoration(page, true);
     await expect.poll(async () => (await saved()).length).toBe(preset.placements.length);
     const outside = await scene(page).locator('[data-cottage-placement]').evaluateAll((nodes, frame) => nodes.flatMap(node => {
       const p = new DOMPoint(0, 0).matrixTransform(node.transform.baseVal.consolidate().matrix);
@@ -58,6 +60,7 @@ test('all seven classic presets have readable activity groups and complete furni
     await page.screenshot({ path: info.outputPath(`classic-${key}.png`) });
   }
   // The render-only refresh applies to old saved coordinates and colours too.
+  await saveDecoration(page);
   const before = await saved(); await page.reload();
   await expect(scene(page).locator('[data-cottage-placement]')).toHaveCount(before.length);
   expect(await saved()).toEqual(before);
@@ -75,9 +78,11 @@ test('classic furniture still moves, recolours, copies and reloads through the r
   await page.getByPlaceholder('#rrggbb').fill('#a78bb7');
   await page.getByPlaceholder('#rrggbb').press('Enter');
   await sofa.focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('Shift+ArrowUp');
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.item === 'sofa')).toMatchObject({ x: 844, y: 412, tint: '#a78bb7' });
   await page.screenshot({ path: info.outputPath('classic-decorate.png') });
   await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).filter(p => p.item === 'sofa').length).toBe(2);
   const copy = (await saved()).filter(p => p.item === 'sofa').at(-1);
   const placed = scene(page).locator(`[data-cottage-placement="${copy.id}"]`);
@@ -89,11 +94,14 @@ test('classic furniture still moves, recolours, copies and reloads through the r
   });
   await page.mouse.move(start.x, start.y); await page.mouse.down();
   await page.mouse.move(start.x + delta.x, start.y + delta.y, { steps: 8 }); await page.mouse.up();
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === copy.id)).toMatchObject({ x: copy.x + 40, y: copy.y + 16, tint: '#a78bb7' });
   await page.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect.poll(async () => (await saved()).filter(p => p.item === 'sofa').length).toBe(2);
   await page.getByRole('button', { name: 'Remove?', exact: true }).click();
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).filter(p => p.item === 'sofa').length).toBe(1);
+  await saveDecoration(page);
   const stored = await saved(); await page.reload();
   expect(await saved()).toEqual(stored);
   // Actual draw extents stay inside selection bounds for the remodeled pieces.

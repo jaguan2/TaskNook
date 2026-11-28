@@ -2,8 +2,7 @@
 REM ============================================================
 REM  Build TaskNook.exe - a single-file, no-console Windows app
 REM  (PyInstaller). Run from the repo root: build-exe.bat
-REM  Output: TaskNook.exe (repo root, so it's front and center on
-REM  GitHub). frontend\dist is the Vite build that gets bundled
+REM  Output: TaskNook.exe (ignored local build). frontend\dist gets bundled
 REM  INTO the exe - not the exe output dir.
 REM ============================================================
 setlocal
@@ -44,7 +43,8 @@ REM    set TASKNOOK_SELFTEST=1 && TaskNook.exe   (exit code must be 0)
 
 echo.
 echo Done! TaskNook.exe (repo root) is ready to share/run standalone.
-echo Commit TaskNook.exe and desktop-update.json together to publish the update.
+echo Builds are published by GitHub Actions after successful main-branch checks.
+echo TaskNook.exe and desktop-update.json are ignored local outputs; do not commit them.
 pause
 goto :eof
 

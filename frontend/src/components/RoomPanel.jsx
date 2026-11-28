@@ -1,3 +1,4 @@
+import SavedRoomDesigns from './SavedRoomDesigns';
 import { useEventCallback } from '../hooks/useEventCallback';
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Boxes, Check, ChevronDown, Eraser, Search, Sofa } from "lucide-react";
@@ -81,7 +82,7 @@ export default function RoomPanel({ catalogRequest = 0, onItemPlaced, catalogSta
     setCottageView,
     roomPlacements,
     roomEditMode,
-    setRoomEditMode,
+    setRoomEditMode, saveRoomEdit, roomEditSaving,
     addRoomItem,
     applyRoomPreset,
     clearRoom,
@@ -175,7 +176,9 @@ export default function RoomPanel({ catalogRequest = 0, onItemPlaced, catalogSta
     setPanelTab('furniture'); setCatalogOpen(true);
     if (!catalogGroupOpen) setCatalogGroupOpen(visibleItemGroups[0]?.label || null);
   });
-  useEffect(() => { if (roomEditMode || catalogRequest) showCatalog(); }, [roomEditMode, catalogRequest, showCatalog]);
+  const enterDecoratePanel = useEventCallback(() => { if (panelTab !== 'designs') showCatalog(); });
+  useEffect(() => { if (roomEditMode) enterDecoratePanel(); }, [roomEditMode, enterDecoratePanel]);
+  useEffect(() => { if (catalogRequest) showCatalog(); }, [catalogRequest, showCatalog]);
   useEffect(() => {
     if (catalogQuery.trim()) setCatalogGroupOpen(visibleItemGroups[0]?.label || null);
   }, [catalogQuery, visibleItemGroups, setCatalogGroupOpen]);
@@ -214,7 +217,8 @@ export default function RoomPanel({ catalogRequest = 0, onItemPlaced, catalogSta
       {/* Edit mode */}
       <section className="space-y-2">
         <button
-          onClick={() => setRoomEditMode(!roomEditMode)}
+          disabled={roomEditSaving}
+          onClick={() => roomEditMode ? saveRoomEdit() : setRoomEditMode(true)}
           className={`pill flex w-full items-center justify-center gap-1.5 py-2.5 font-semibold ${
             roomEditMode
               ? "bg-glow text-plum"
@@ -223,7 +227,7 @@ export default function RoomPanel({ catalogRequest = 0, onItemPlaced, catalogSta
         >
           {roomEditMode ? (
             <>
-              <Check size={16} /> {t("room.decorate.done")}
+              <Check size={16} /> {t(roomEditSaving ? "room.decorate.saving" : "room.decorate.confirm")}
             </>
           ) : (
             <>
@@ -240,11 +244,13 @@ export default function RoomPanel({ catalogRequest = 0, onItemPlaced, catalogSta
         </p>
       </section>
 
-      {roomEditMode && isoPreview && <div className="flex gap-1 rounded-xl bg-white/5 p-1" role="group" aria-label="Decorate panels">
-        <button type="button" aria-pressed={panelTab === 'furniture'} onClick={showCatalog} className={`flex-1 rounded-lg px-3 py-2 text-xs ${panelTab === 'furniture' ? 'bg-glow text-plum' : 'text-petal'}`}>Furniture</button>
+      <div className="flex gap-1 rounded-xl bg-white/5 p-1" role="group" aria-label="Decorate panels">
+        <button type="button" aria-pressed={panelTab === 'furniture'} onClick={roomEditMode ? showCatalog : () => { setPanelTab('furniture'); setCatalogOpen(true); }} className={`flex-1 rounded-lg px-3 py-2 text-xs ${panelTab === 'furniture' ? 'bg-glow text-plum' : 'text-petal'}`}>Furniture</button>
         <button type="button" aria-pressed={panelTab === 'setup'} onClick={() => setPanelTab('setup')} className={`flex-1 rounded-lg px-3 py-2 text-xs ${panelTab === 'setup' ? 'bg-glow text-plum' : 'text-petal'}`}>Room setup</button>
-      </div>}
-      {(!roomEditMode || !isoPreview || panelTab === 'setup') && <>
+        <button type="button" aria-pressed={panelTab === 'designs'} onClick={() => setPanelTab('designs')} className={`flex-1 rounded-lg px-3 py-2 text-xs ${panelTab === 'designs' ? 'bg-glow text-plum' : 'text-petal'}`}>{t('room.designs.tab')}</button>
+      </div>
+      {panelTab === 'designs' && <SavedRoomDesigns />}
+      {panelTab !== 'designs' && (!roomEditMode || !isoPreview || panelTab === 'setup') && <>
       {/* Isometric room (beta) */}
       <section className="space-y-2 rounded-2xl border border-glow/20 bg-glow/5 p-3">
         <div className="flex items-center justify-between">
@@ -583,9 +589,10 @@ export default function RoomPanel({ catalogRequest = 0, onItemPlaced, catalogSta
       </>}
 
       {/* Iso furniture (its own catalog while the iso room is active) */}
-      {isoPreview && (!roomEditMode || panelTab === 'furniture') && (
+      {panelTab !== 'designs' && isoPreview && (!roomEditMode || panelTab === 'furniture') && (
         <section>
           <CatalogHeading
+            aria-label={roomEditMode ? undefined : t("room.catalog.description")}
             type={roomEditMode ? undefined : "button"}
             onClick={roomEditMode ? undefined : () => setCatalogOpen((open) => !open)}
             aria-expanded={roomEditMode ? undefined : catalogVisible}
@@ -691,7 +698,7 @@ export default function RoomPanel({ catalogRequest = 0, onItemPlaced, catalogSta
         </section>
       )}
 
-      {!isoPreview && <section>
+      {panelTab !== 'designs' && !isoPreview && <section>
         <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-petal/60">{t("room.classic.window")}</p>
         <div className="flex flex-wrap gap-1.5">
           {Object.entries(COTTAGE_SETTINGS).map(([key, settingLabel]) => <button key={key} aria-pressed={cottageView === key} onClick={() => setCottageView(key)} className={`pill px-3 py-1.5 text-xs ${cottageView === key ? "bg-rose/25 text-cream" : "bg-white/10 text-petal"}`}>{label("cottageSettings", key, settingLabel)}</button>)}
@@ -699,7 +706,7 @@ export default function RoomPanel({ catalogRequest = 0, onItemPlaced, catalogSta
       </section>}
 
       {/* Presets (classic scene) */}
-      {!isoPreview && (
+      {panelTab !== 'designs' && !isoPreview && (
       <section>
         <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-petal/60">
           {t("room.presets.title")}
@@ -743,13 +750,13 @@ export default function RoomPanel({ catalogRequest = 0, onItemPlaced, catalogSta
       </section>
       )}
 
-      {!isoPreview && <label className="flex items-center gap-2 rounded-xl bg-white/5 px-3 py-2 text-petal/60">
+      {panelTab !== 'designs' && !isoPreview && <label className="flex items-center gap-2 rounded-xl bg-white/5 px-3 py-2 text-petal/60">
         <Search size={14} />
         <input aria-label={t("room.classic.searchAria")} placeholder={t("room.classic.search")} value={catalogQuery} onChange={(event) => setCatalogQuery(event.target.value)} className="min-w-0 flex-1 bg-transparent text-sm text-cream outline-none" />
       </label>}
-      {!isoPreview && !ITEM_KEYS.some((key) => matchesCatalogQuery(cottageItemLabel(key), ITEMS[key].label, catalogQuery)) && <p className="text-xs text-petal/60">{t("room.classic.empty")}</p>}
+      {panelTab !== 'designs' && !isoPreview && !ITEM_KEYS.some((key) => matchesCatalogQuery(cottageItemLabel(key), ITEMS[key].label, catalogQuery)) && <p className="text-xs text-petal/60">{t("room.classic.empty")}</p>}
       {/* Inventory (classic scene) */}
-      {!isoPreview &&
+      {panelTab !== 'designs' && !isoPreview &&
         ZONE_SECTIONS.filter(({ zone }) => ITEM_KEYS.some((key) => ITEMS[key].zone === zone && matchesCatalogQuery(cottageItemLabel(key), ITEMS[key].label, catalogQuery))).map(({ zone, labelKey }) => (
         <section key={zone}>
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-petal/60">

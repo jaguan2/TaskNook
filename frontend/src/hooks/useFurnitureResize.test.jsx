@@ -60,18 +60,18 @@ it('cancels on pointer cancellation, Escape or leaving Decorate', () => {
   }
 });
 
-it('stops at the last clear size and ignores another pointer', () => {
+it('previews blocked sizes and ignores another pointer', () => {
   const obstacle = { id: 'cabinet', item: 'nightstand', gx: 2.5, gy: 0 };
   const { result, onResize } = setup({ placements: [bed, obstacle] });
   act(() => result.current.start(bed, event()));
   act(() => result.current.move(event({ clientX: 24, gx: 1 })));
   act(() => result.current.move(event({ clientX: 48, gx: 2 })));
   expect(result.current.blockedId).toBe('bed');
-  expect(result.current.placements[0].dimensions).toEqual({ w: 2, d: 2 });
+  expect(result.current.placements[0].dimensions).toEqual({ w: 3, d: 2 });
   act(() => result.current.move(event({ pointerId: 2, clientX: 90, gx: 4 })));
   act(() => result.current.end(event({ type: 'pointerup' })));
   expect(onResize).toHaveBeenCalledTimes(1);
-  expect(onResize).toHaveBeenCalledWith('bed', { w: 2, d: 2 });
+  expect(onResize).toHaveBeenCalledWith('bed', { w: 3, d: 2 });
 });
 
 it('supports keyboard sizes and reset while refusing read-only scenes', () => {
@@ -103,7 +103,7 @@ it.each([
   else expect(onResize).toHaveBeenCalledWith('bed', { w: 2, d: 3 }, { gx, gy });
 });
 
-it('keeps the last clear origin at an obstacle and cancels an anchored preview without saving', () => {
+it('previews the attempted origin at an obstacle and cancels an anchored preview without saving', () => {
   const placement = { ...bed, gx: 3, gy: 3 };
   const obstacle = { id: 'cabinet', item: 'nightstand', gx: 1.5, gy: 3 };
   const { result, onResize } = setup({ placements: [placement, obstacle] });
@@ -111,9 +111,9 @@ it('keeps the last clear origin at an obstacle and cancels an anchored preview w
   act(() => result.current.move(event({ clientX: 24, gx: -.5 })));
   act(() => result.current.move(event({ clientX: 48, gx: -1 })));
   expect(result.current.blockedId).toBe('bed');
-  expect(result.current.placements[0]).toMatchObject({ gx: 2.5, dimensions: { w: 1.5, d: 2 } });
+  expect(result.current.placements[0]).toMatchObject({ gx: 2, dimensions: { w: 2, d: 2 } });
   act(() => result.current.end(event({ type: 'pointerup' })));
-  expect(onResize).toHaveBeenCalledWith('bed', { w: 1.5, d: 2 }, { gx: 2.5, gy: 3 });
+  expect(onResize).toHaveBeenCalledWith('bed', { w: 2, d: 2 }, { gx: 2, gy: 3 });
   onResize.mockClear();
   act(() => result.current.start(placement, event(), 'back'));
   act(() => result.current.move(event({ clientX: 24, gx: 0, gy: -1 })));

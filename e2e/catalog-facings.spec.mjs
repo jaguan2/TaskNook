@@ -1,3 +1,4 @@
+import { saveDecoration } from './decoration-helpers.mjs';
 import { expect, test } from '@playwright/test';
 
 async function ready(page) {
@@ -43,6 +44,7 @@ test('cabinet controls cycle all four GLB facings and preserve them through save
       return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].join(',');
     });
     images.add(fingerprint);
+    await saveDecoration(page, true);
     await expect.poll(async () => {
       const saved = await (await request.get('/api/room', { headers })).json();
       return saved.iso.placements.find(p => p.id === 'cabinet').rot || 0;
@@ -50,6 +52,7 @@ test('cabinet controls cycle all four GLB facings and preserve them through save
   }
   expect(images.size).toBe(4);
   await page.screenshot({ path: testInfo.outputPath('cabinet-four-facings.png') });
+  await saveDecoration(page);
   await page.reload();
   await ready(page);
   await expect(cabinet).toHaveAttribute('data-model-facing', 'north');

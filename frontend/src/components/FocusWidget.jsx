@@ -2,6 +2,8 @@ import { useI18n } from "../i18n/I18nProvider";
 import { ArrowUpRight, Check, Coffee, Pause, Play, RotateCcw, Timer } from "lucide-react";
 import { useEffect, useState } from "react";
 import { hasDesktopWidgetApi, onDesktopApiReady } from "../services/desktop";
+import StateIcon from './StateIcon';
+import { useSelectionFeedback } from '../hooks/useSelectionFeedback';
 
 // A dedicated small-window surface. Timer state and actions stay in the HUD's
 // existing provider; entering or leaving this view never starts a second clock.
@@ -10,6 +12,7 @@ export default function FocusWidget({ clock, running, inBreak, stopwatch, task,
   onToggle, onReset, onFinish, onSkip, onNudge, onExpand }) {
   const { t: ui } = useI18n();
   const [desktop, setDesktop] = useState(hasDesktopWidgetApi);
+  const transportRef = useSelectionFeedback(running);
   useEffect(() => onDesktopApiReady(() => setDesktop(hasDesktopWidgetApi())), []);
   const mode = inBreak ? ui("widget.breathe") : stopwatch ? ui("timer.stopwatch") : ui("widget.focus");
   const status = running ? ui("widget.progress") : canFinish ? ui("widget.paused") : ui("widget.ready");
@@ -31,7 +34,7 @@ export default function FocusWidget({ clock, running, inBreak, stopwatch, task,
       </svg>
     </div>
     <div className="focus-widget-actions">
-      <button className="focus-widget-primary" onClick={onToggle}>{running ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}{running ? ui("timer.pause") : canFinish ? ui("widget.resume") : inBreak ? ui("widget.startBreak") : ui("widget.start")}</button>
+      <button ref={transportRef} className="focus-widget-primary" onClick={onToggle}><StateIcon active={running} off={Play} on={Pause} />{running ? ui("timer.pause") : canFinish ? ui("widget.resume") : inBreak ? ui("widget.startBreak") : ui("widget.start")}</button>
       {stopwatch ? <button className="focus-widget-secondary" onClick={onFinish} disabled={!canFinish} aria-label={ui("timer.finishLog")}><Check size={16} /> {ui("widget.finish")}</button>
         : <button className="focus-widget-secondary" onClick={inBreak ? onSkip : onNudge}>{inBreak ? ui("widget.skipBreak") : ui("widget.more")}</button>}
       <button className={`focus-widget-icon ${confirmReset ? "text-danger" : ""}`} onClick={onReset} aria-label={confirmReset ? ui("widget.confirmReset") : ui("widget.reset")} title={ui("widget.resetHelp")}>{confirmReset ? <span className="text-[11px]">{ui("common.sure")}</span> : <RotateCcw size={16} />}</button>

@@ -45,5 +45,9 @@ export function useRoomEditHistory(roomRef, setRoom, resetKey) {
   });
   const undo = useEventCallback(() => step('before'));
   const redo = useEventCallback(() => step('after'));
-  return { commit, undo, redo, canUndo: !!history.current.past.length, canRedo: !!history.current.future.length };
+  const clear = useEventCallback(() => {
+    history.current = { past: [], future: [] };
+    refresh();
+  });
+  return { commit, undo, redo, clear, canUndo: !!history.current.past.length, canRedo: !!history.current.future.length };
 }

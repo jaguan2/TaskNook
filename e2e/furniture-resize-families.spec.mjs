@@ -1,3 +1,4 @@
+import { placeItem, saveDecoration } from './decoration-helpers.mjs';
 import { expect, test } from '@playwright/test';
 test.use({ actionTimeout: 10000 });
 
@@ -13,6 +14,7 @@ async function digest(node) {
   });
 }
 async function select(page, id) {
+  await placeItem(page);
   await page.locator(`[data-placement-id="${id}"]`).focus();
   await page.keyboard.press('Enter');
   await expect(page.locator(`[data-resize-item="${id}"]`)).toBeVisible();
@@ -63,6 +65,7 @@ test('a wider sofa keeps its occupant and independent colour through every facin
   await page.getByRole('button', { name: 'Drag resize handle', exact: true }).click();
   await drag(page, 'sofa', 1.5, .15);
   await expect(model(page, 'sofa')).toHaveAttribute('data-model-dimensions', '3.5x1');
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'sofa').dimensions).toEqual({ w: 3.5, d: 1 });
   await ready(page);
   await page.screenshot({ path: info.outputPath('sofa-3.5x1.png') });
@@ -77,7 +80,9 @@ test('a wider sofa keeps its occupant and independent colour through every facin
   await page.getByRole('textbox', { name: 'Finish colour hex' }).fill('#8b759f');
   await ready(page);
   expect(await digest(model(page, 'other'))).toBe(before);
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'sofa').tint).toBe('#8b759f');
+  await saveDecoration(page);
   await page.reload(); await ready(page);
   await expect(model(page, 'sofa')).toHaveAttribute('data-model-source', 'parametric');
   await expect(model(page, 'sofa')).toHaveAttribute('data-model-dimensions', '3.5x1');
@@ -96,17 +101,21 @@ test('desk resizing retains supported equipment and carries it through four turn
   await page.getByRole('button', { name: 'Size', exact: true }).click();
   await page.getByRole('button', { name: 'Drag resize handle', exact: true }).click();
   await drag(page, 'desk', 1.8, .3);
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'desk').dimensions).toEqual({ w: 4, d: 1.5 });
   await ready(page);
   await page.screenshot({ path: info.outputPath('desk-4x1.5.png') });
   // A quarter turn needs the floor currently occupied by the study chair.
-  // Refuse that turn, then move the chair and its sitter clear before cycling.
+  // Preview the turn, block Save, then undo and move the chair clear before cycling.
   await page.locator('[data-rotate-item="desk"]').focus(); await page.keyboard.press('Enter');
-  await expect(page.getByText(/No room to turn that piece/)).toBeVisible();
+  await page.getByRole('toolbar', { name: 'Decorate mode' }).getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Place item', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Cancel placement', exact: true }).click();
   await expect(model(page, 'desk')).toHaveAttribute('data-model-facing', 'south');
   await page.locator('[data-placement-id="chair"]').focus(); await page.keyboard.press('Enter');
   await page.getByRole('button', { name: 'Move', exact: true }).click();
   for (let n = 0; n < 4; n++) await page.keyboard.press('ArrowRight');
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'chair').gx).toBe(3.5);
   await expect(page.locator('[data-placement-id="sitter"] [data-seat-pose]')).toBeVisible();
   await select(page, 'desk');
@@ -115,9 +124,11 @@ test('desk resizing retains supported equipment and carries it through four turn
     await expect(model(page, 'desk')).toHaveAttribute('data-model-facing', facing);
     await expect(model(page, 'computer')).toHaveAttribute('data-model-facing', facing);
     await ready(page);
+    await saveDecoration(page, true);
     await expect.poll(async () => (await saved()).find(p => p.id === 'computer').rot || 0).toBe(rot);
   }
   expect((await saved()).find(p => p.id === 'mug').tint).toBe('#9977aa');
+  await saveDecoration(page);
   await page.reload(); await ready(page);
   await expect(model(page, 'desk')).toHaveAttribute('data-model-dimensions', '4x1.5');
   await page.screenshot({ path: info.outputPath('desk-equipment-reloaded.png') });
@@ -140,6 +151,7 @@ test('all six shelf styles resize with saved decoration and still support changi
     await expect(model(page, item)).toHaveAttribute('data-model-dimensions', '3.5x1');
     await ready(page);
     expect(await digest(model(page, item))).not.toBe(before);
+    await saveDecoration(page, true);
     await expect.poll(async () => (await saved()).find(p => p.id === item)).toMatchObject({ dimensions: { w: 3.5, d: 1 },
       decor: { layout: 'mixed', bookColor: '#8975af' }, tint: '#82917b' });
   }
@@ -147,10 +159,13 @@ test('all six shelf styles resize with saved decoration and still support changi
   await select(page, 'bookcase');
   await page.getByRole('button', { name: 'Colours', exact: true }).click();
   await page.getByRole('combobox', { name: 'Shelf contents' }).selectOption('plants'); await ready(page);
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'bookcase').decor.layout).toBe('plants');
   await page.locator('[data-resize-item="bookcase"]').focus(); await page.keyboard.press('Home');
   await expect(model(page, 'bookcase')).toHaveAttribute('data-model-source', 'glb', { timeout: 60000 });
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).find(p => p.id === 'bookcase').dimensions).toBeUndefined();
+  await saveDecoration(page);
   await page.reload(); await ready(page);
   for (const [item] of shelves.filter(([key]) => key !== 'bookcase')) {
     await expect(model(page, item)).toHaveAttribute('data-model-source', 'parametric');

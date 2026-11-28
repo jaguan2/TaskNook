@@ -170,7 +170,14 @@ The screen has an ownership map — respect it:
   - **Check the poses a new state makes possible.** Holding a mug meant the
     eye-rub had to stand down: at 186° the arm swings the cup over the face
     upside down. A prop is only half of a pose.
-- **No motion in reading zones** (HUD corners). Ever.
+- **No ambient motion in reading zones** (HUD corners). User-triggered feedback
+  is brief and local: a selection or successful add may pulse once (240ms),
+  never on timer ticks or attempted saves. Keep play/pause and menu controls
+  mounted while their icons crossfade through at most 2px of blur (160ms).
+  Expand options inside the existing surface (220ms), keeping closed controls
+  inert. Drawer headings and content arrive in sequence; keyboard-opened drawers
+  focus their heading after arrival only if the user has not already moved focus.
+  Reduced motion removes pulses, blur, movement and stagger delays.
 - **Every animation class goes in the reduced-motion block.** No exceptions.
 - **A CSS *transition* is invisible to that block.** `animation: none` cannot
   touch one, so a transition that moves something needs its own gate. Three

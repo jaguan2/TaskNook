@@ -1,3 +1,6 @@
+import { useEventCallback } from '../hooks/useEventCallback';
+import FurniturePlacementControls from './FurniturePlacementControls';
+import IsoPlacementConflicts from './IsoPlacementConflicts';
 import { CATALOG_MODELS } from '../services/catalogModels';
 import IsoItemInspector from './IsoItemInspector';
 import { useFurnitureMove } from '../hooks/useFurnitureMove';
@@ -417,6 +420,8 @@ function IsoSceneInner({
   timeOfDay = "night",
   weather = "off",
   selectedId = null,
+  conflictIds,
+  pendingItemId,
   // "focus" | "break" | null — what the timer is doing. A string, not two
   // booleans: the states are exclusive, and it still changes rarely enough that
   // the memo'd scene only re-renders on a phase edge rather than per tick.
@@ -989,6 +994,8 @@ function IsoSceneInner({
               );
             })}
 
+          {editMode && <IsoPlacementConflicts placements={effective} conflictIds={conflictIds} />}
+
           {/* selection chrome LAST — the highlight and ⟳/✕ buttons must sit
               above every item, or nearer furniture buries them (user-hit) */}
           {selectedPlacement &&
@@ -1006,7 +1013,7 @@ function IsoSceneInner({
                   <polygon
                     points={floorPatch(0, 0, foot[0], foot[1])}
                     fill="none"
-                    stroke={movePreview ? (movePreview.valid ? '#9dd2ac' : '#ed8393') : '#ffe9b0'}
+                    stroke={movePreview ? (movePreview.valid ? '#9dd2ac' : '#ed8393') : conflictIds?.includes(p.id) ? '#ff6577' : pendingItemId === p.id ? '#9dd2ac' : '#ffe9b0'}
                     strokeWidth="1.5"
                     strokeDasharray="6 4"
                     opacity="0.9"
@@ -1133,6 +1140,8 @@ function IsoRoom({
   size,
   placements = EMPTY_PLACEMENTS,
   editMode = false,
+  conflictIds,
+  pendingItemId, placementError, onPlaceItem, onCancelPlacement,
   timeOfDay = "night",
   weather = "off",
   highlightId = null,
@@ -1170,11 +1179,11 @@ function IsoRoom({
   const petNow = usePetGrowthClock(placements);
   const [selectedId, setSelectedId] = useState(null);
   const [inspectorMode, setInspectorMode] = useState("place");
-  const customizeItem = useCallback(id => {
-    if (!editMode) return;
+  const customizeItem = useEventCallback(id => {
+    if (!editMode || (pendingItemId && pendingItemId !== id)) return;
     setInspectorMode("place");
     setSelectedId(id);
-  }, [editMode]);
+  });
   const walkRef = useRef(null);
   // A powered decoration toggles only when the pointer is released without
   // becoming a pan. Pointer-down is too early: touch users commonly begin a
@@ -1230,6 +1239,12 @@ function IsoRoom({
     if (!editMode && !selectedId) return;
     const onKey = event => {
       if (event.defaultPrevented || isMoving() || resize.active) return;
+      const placeKey = event.key === 'Enter' && !event.target.closest?.('[data-item-inspector], [data-rotate-item], [data-resize-item], [data-resize-corner], [role="toolbar"], button');
+      if (pendingItemId && (event.key === 'Escape' || (!isTypingTarget(event.target) && placeKey))) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        if (event.key === 'Escape') onCancelPlacement?.(); else onPlaceItem?.();
+        return;
+      }
       if (event.key === 'Escape' && selectedId) {
         event.preventDefault(); event.stopImmediatePropagation(); setSelectedId(null); return;
       }
@@ -1258,7 +1273,7 @@ function IsoRoom({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [editMode, selectedId, placements, onMoveItem, onRotateItem, onRemoveItem, onDuplicateItem, onUndo, onRedo, isMoving, resize.active]);
+  }, [editMode, selectedId, placements, onMoveItem, onRotateItem, onRemoveItem, onDuplicateItem, onUndo, onRedo, isMoving, resize.active, pendingItemId, onPlaceItem, onCancelPlacement]);
   useEffect(() => {
     if (selectedId && !placements.some(p => p.id === selectedId)) setSelectedId(null);
   }, [placements, selectedId]);
@@ -1267,6 +1282,7 @@ function IsoRoom({
   // view) — a changing identity here alone would defeat IsoScene's memo.
   const onStartDrag = useCallback(
     (placement, e) => {
+      if (editMode && pendingItemId && placement.id !== pendingItemId) { e.preventDefault(); e.stopPropagation(); return; }
       if (!editMode) {
         if (ISO_ITEMS[placement.item]?.toggleable && onToggleItem) {
           pointerOnItemRef.current = true;
@@ -1327,9 +1343,9 @@ function IsoRoom({
       customizeItem(placement.id);
       startMove(placement, e);
     },
-    [editMode, cx, cy, walkId, walkPersonas, onWalkTo, onToggleItem, svgRef, customizeItem, startMove]
+    [editMode, cx, cy, walkId, walkPersonas, onWalkTo, onToggleItem, svgRef, customizeItem, startMove, pendingItemId]
   );
-  const onClearSelect = useCallback(() => setSelectedId(null), []);
+  const onClearSelect = useCallback(() => { onCancelPlacement?.(); setSelectedId(null); }, [onCancelPlacement]);
 
   // How far off the floor a carried figure hangs. Tuned by screenshot (same as
   // the name tags): enough that the feet clear the landing diamond and the gap
@@ -1410,6 +1426,7 @@ function IsoRoom({
 
   const startPan = (e) => {
     if (!toggleRef.current) pointerOnItemRef.current = false;
+    if (pendingItemId) { if (e.button === 0) onPlaceItem?.(); return; }
     setSelectedId(null);
     beginPan(e);
   };
@@ -1453,6 +1470,8 @@ function IsoRoom({
           timeOfDay={timeOfDay}
           weather={weather}
           selectedId={selectedId}
+          conflictIds={conflictIds}
+          pendingItemId={pendingItemId}
           activity={activity}
           character={character}
           mood={mood}
@@ -1493,17 +1512,20 @@ function IsoRoom({
       </svg>
 
       {movement.preview && <p role="status" className={`pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-full bg-night/90 px-3 py-2 text-xs ${movement.preview.valid ? 'text-glow' : 'text-rose'}`}>
-        {movement.preview.valid ? 'Release to place' : 'Blocked — release to cancel'}
+        {movement.preview.valid ? 'Release to preview placement' : 'Blocked — adjust before placing'}
       </p>}
+      {pendingItemId && editMode && !movement.active && !resize.active && (!selectedRaw || inspectorMode === 'hidden') &&
+        <FurniturePlacementControls error={placementError} onPlace={onPlaceItem} onCancel={onCancelPlacement}
+          className="absolute left-1/2 top-6 z-40 max-w-[calc(100vw-2rem)] -translate-x-1/2" />}
       {selectedRaw && editMode && !movement.active && !resize.active && inspectorMode !== 'hidden' && <IsoItemInspector
         placement={selectedRaw} item={{ ...ISO_ITEMS[selectedRaw.item], defaultColor: CATALOG_MODELS[selectedRaw.item]?.defaultColor }} mode={inspectorMode} onMode={mode => {
           setInspectorMode(mode);
           if (mode === 'hidden') [...(svgRef.current?.querySelectorAll('[data-placement-id]') || [])].find(node => node.dataset.placementId === selectedId)?.focus();
         }}
         onRotate={onRotateItem} onDuplicate={onDuplicateItem} onRemove={id => { onRemoveItem?.(id); setSelectedId(null); }}
-        onTint={onTintItem} onDecor={onDecorItem} onResize={onResizeItem}
+        pending={!!pendingItemId} placementError={placementError} onPlace={onPlaceItem} onCancelPlacement={onCancelPlacement} onTint={onTintItem} onDecor={onDecorItem} onResize={onResizeItem}
         onDragResize={() => { setInspectorMode('hidden'); svgRef.current?.querySelector('[data-resize-item]')?.focus(); }}
-        onClose={() => setSelectedId(null)} />}
+        onClose={() => { onCancelPlacement?.(); setSelectedId(null); }} />}
     </div>
   );
 }

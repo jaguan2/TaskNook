@@ -7,7 +7,7 @@
 * text=auto eol=lf
 
 # Binaries must never get end-of-line conversion applied — that would corrupt
-# them. TaskNook.exe is committed on purpose, so this matters here.
+# them, including local desktop build outputs.
 *.exe binary
 *.png binary
 *.glb binary

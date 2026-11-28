@@ -1,3 +1,7 @@
+import { useRoomDesigns } from './hooks/useRoomDesigns';
+import { makeRoomDesignSnapshot, prepareRoomDesign } from './lib/roomDesigns';
+import { useFurniturePlacement } from './hooks/useFurniturePlacement';
+import { useRoomEditSession } from './hooks/useRoomEditSession';
 import { useRoomEditHistory } from './hooks/useRoomEditHistory';
 import { cleanShelfDecor } from "./lib/shelfDecor";
 import { withFurnitureColor } from './lib/furnitureColors';
@@ -107,6 +111,11 @@ import {
   freeSeatSpot,
   newIsoPlacement,
   rotateIsoPlacements,
+  previewIsoRotation,
+  previewIsoMove,
+  previewIsoResize,
+  roomDraftError,
+  isoPlacementConflicts,
   moveIsoPlacements,
   duplicateIsoPlacement,
   resizeIsoPlacements,
@@ -383,6 +392,7 @@ export function StoreProvider({ children }) {
   const { profile, character, saveProfile, saveCharacter, getResidentIdentity } =
     useProfileCharacter({ user, showToast });
 
+  const [roomLoaded, setRoomLoaded] = useState(false);
   // ---------- Room (freeform decoration) ----------
   // The layout lives in the DB (rides the migration/backup system) with a
   // localStorage mirror so the room paints instantly on boot.
@@ -390,7 +400,6 @@ export function StoreProvider({ children }) {
   const setCottageView = useCallback((value) => {
     if (!Object.hasOwn(COTTAGE_SETTINGS, value)) return;
     setCottageViewState(value);
-    writeStored("tasknook.cottageView", value);
   }, []);
   const [roomPlacements, setRoomPlacements] = useState(() => {
     try {
@@ -403,7 +412,6 @@ export function StoreProvider({ children }) {
     }
     return presetPlacements("default");
   });
-  const [roomEditMode, setRoomEditMode] = useState(false);
   // The isometric room's own layout: { w, d, placements } — decorated when
   // the iso view is active, persisted alongside the flat layout.
   const [isoRoom, setIsoRoom] = useState(() => {
@@ -417,32 +425,127 @@ export function StoreProvider({ children }) {
     }
     return defaultIsoLayout();
   });
-  const isoRef = useRef(isoRoom);
-  const { commit: editIsoRoom, undo: undoRoomEdit, redo: redoRoomEdit, canUndo: canUndoRoomEdit, canRedo: canRedoRoomEdit } =
-    useRoomEditHistory(isoRef, setIsoRoom, `${user?.id || "guest"}:${booting}`);
-  // The interactive isometric home is the default; the flat cottage is an
-  // alternative. Keep the legacy isoPreview key for preference compatibility.
   const [isoPreview, setIsoPreviewState] = useState(
     () => readStored("tasknook.isoPreview") !== "0"
   );
+  const isoRef = useRef(isoRoom);
+  const { commit: commitIsoRoom, undo: undoIsoHistory, redo: redoIsoHistory, canUndo: canUndoIsoHistory, canRedo: canRedoIsoHistory, clear: clearRoomHistory } =
+    useRoomEditHistory(isoRef, setIsoRoom, `${user?.id || "guest"}:${booting}`);
+  const { active: roomEditMode, dirty: roomEditDirty, saving: roomEditSaving, original: roomEditOriginal,
+    begin: beginRoomEdit, save: saveRoomEdit, cancel: cancelRoomEdit, setEditing: setRoomEditMode, isEditing: isRoomEditing } = useRoomEditSession({
+    snapshot: { placements: roomPlacements, iso: isoRoom, cottageView, isoPreview },
+    restore: saved => {
+      itemPlacement.clear();
+      // A committed, non-editor change may still have been debouncing when
+      // Decorate began. Resume that write after restoring the entry snapshot.
+      roomSkipSave.current = readStored(ROOM_DIRTY_KEY) !== '1';
+      roomRef.current = saved.placements;
+      isoRef.current = saved.iso;
+      setRoomPlacements(saved.placements);
+      setIsoRoom(saved.iso);
+      setCottageViewState(saved.cottageView);
+      setIsoPreviewState(saved.isoPreview);
+      writeStored("tasknook.isoPreview", saved.isoPreview ? "1" : "0");
+    },
+    write: async saved => {
+      await roomWriteRef.current(saved);
+      roomSaveVersion.current += 1;
+      roomSkipSave.current = true;
+      writeJSON('tasknook.room', saved.placements);
+      writeJSON('tasknook.isoRoom', saved.iso);
+      writeStored('tasknook.cottageView', saved.cottageView);
+      removeStored(ROOM_DIRTY_KEY);
+    },
+    validate: (before, after) => itemPlacement.isPending() ? 'Place or cancel the current item first.' : roomDraftError(before.iso, after.iso),
+    showToast,
+    resetKey: user?.id,
+    ready: roomLoaded,
+    resetHistory: clearRoomHistory,
+    onClose: () => { roomSkipSave.current = readStored(ROOM_DIRTY_KEY) !== '1'; },
+  });
+  const itemPlacement = useFurniturePlacement({ roomRef: isoRef, setRoom: setIsoRoom, commit: commitIsoRoom,
+    enabled: roomEditMode, resetKey: user?.id, showToast });
+  const { preview: previewIsoItem, guard: canEditIsoRoom } = itemPlacement;
+  const editIsoRoom = useEventCallback((...args) => {
+    if (canEditIsoRoom()) return commitIsoRoom(...args);
+  });
+  const undoRoomEdit = useEventCallback(() => itemPlacement.pendingId ? itemPlacement.cancel() : undoIsoHistory());
+  const redoRoomEdit = useEventCallback(() => { if (canEditIsoRoom()) redoIsoHistory(); });
+  const canUndoRoomEdit = !!itemPlacement.pendingId || canUndoIsoHistory;
+  const canRedoRoomEdit = !itemPlacement.pendingId && canRedoIsoHistory;
+  const pendingIsoItemId = itemPlacement.pendingId, isoPlacementError = itemPlacement.error;
+  const placeIsoItem = itemPlacement.place, cancelIsoPlacement = itemPlacement.cancel;
+  // Use the same committed baseline as Save; pre-existing authored overlaps
+  // and temporary home visitors must not produce misleading warnings.
+  const roomEditConflictIds = useMemo(() => roomEditOriginal
+    ? [...new Set([...isoPlacementConflicts(roomEditOriginal.iso.placements, isoRoom.placements).flatMap(pair => pair.map(p => p.id)), ...(isoPlacementError && pendingIsoItemId ? [pendingIsoItemId] : [])])]
+    : [], [roomEditOriginal, isoRoom.placements, isoPlacementError, pendingIsoItemId]);
+  useEffect(() => {
+    if (!roomEditMode) writeStored('tasknook.cottageView', cottageView);
+  }, [cottageView, roomEditMode]);
+
+  // The interactive isometric home is the default; the flat cottage is an
+  // alternative. Keep the legacy isoPreview key for preference compatibility.
   const setIsoPreview = useCallback((on) => {
+    if (!canEditIsoRoom()) return;
     setIsoPreviewState(!!on);
     writeStored("tasknook.isoPreview", on ? "1" : "0");
-  }, []);
+  }, [canEditIsoRoom]);
+
+  const { designs: roomDesigns, designsLoading, designsError, designsBusy, designLimit, designNameLimit,
+    reloadDesigns, saveDesign, updateDesign, deleteDesign: deleteRoomDesign } = useRoomDesigns({ userId: user?.id, showToast });
+  const captureRoomDesign = useEventCallback(() => {
+    if (!roomLoaded) { showToast('Your room is still loading.'); return null; }
+    if (!canEditIsoRoom()) return null;
+    const error = roomDraftError(roomEditOriginal?.iso || isoRef.current, isoRef.current);
+    if (error && isoPreview) { showToast(error); return null; }
+    const snapshot = makeRoomDesignSnapshot({ isoPreview, isoRoom: isoRef.current, roomPlacements: roomRef.current, cottageView });
+    if (!snapshot) showToast('This room cannot be saved as a design yet.');
+    return snapshot;
+  });
+  const saveRoomDesign = useEventCallback(name => {
+    const snapshot = captureRoomDesign();
+    return snapshot ? saveDesign(name, snapshot) : Promise.resolve(false);
+  });
+  const updateRoomDesign = useEventCallback((id, name) => {
+    if (name !== undefined) return updateDesign(id, { name });
+    const snapshot = captureRoomDesign();
+    return snapshot ? updateDesign(id, { snapshot }) : Promise.resolve(false);
+  });
+  const loadRoomDesign = useEventCallback(id => {
+    if (!canEditIsoRoom()) return false;
+    const design = roomDesigns.find(d => d.id === id);
+    if (!design) { showToast('That saved design is no longer available.'); return false; }
+    const prepared = prepareRoomDesign(design.snapshot, isoRef.current);
+    if (prepared.error) { showToast(prepared.error); return false; }
+    if (!beginRoomEdit()) return false;
+    if (prepared.mode === 'iso') editIsoRoom(prepared.iso);
+    else {
+      roomRef.current = prepared.placements;
+      setRoomPlacements(prepared.placements);
+      setCottageViewState(prepared.cottageView);
+    }
+    setIsoPreview(prepared.mode === 'iso');
+    setLastIsoAddedId(null);
+    showToast('Design loaded as a preview. Save the room to keep it, or Cancel to return.');
+    return true;
+  });
 
   // ---------- Isometric room actions ----------
   const moveIsoItem = useCallback((id, gx, gy) => {
+    if (roomEditMode) return previewIsoItem(id, prev => previewIsoMove(prev.placements, id, gx, gy, prev));
     const prev = isoRef.current;
     const placements = moveIsoPlacements(prev.placements, id, gx, gy, prev);
     if (!placements) { showToast("That spot is blocked — choose clear floor or a supporting surface 🌿"); return false; }
     if (placements !== prev.placements) editIsoRoom({ ...prev, placements });
     return true;
-  }, [editIsoRoom, showToast]);
+  }, [editIsoRoom, showToast, roomEditMode, previewIsoItem]);
   // The id of the most recently added iso item — the scene auto-selects it
   // so the user can see what just appeared.
   const [lastIsoAddedId, setLastIsoAddedId] = useState(null);
   const addIsoItem = useCallback(
     (key) => {
+      if (!canEditIsoRoom() || !beginRoomEdit()) return;
       const prev = isoRef.current;
       // Both refusals used to be a bare `return` — the only actions in the app
       // that failed without saying anything, so the button just looked dead.
@@ -464,30 +567,32 @@ export function StoreProvider({ children }) {
         showToast("No floor free for that one — paint more tiles or try something smaller 🧩");
         return;
       }
-      editIsoRoom({ ...prev, placements: [...prev.placements, placement] });
+      setIsoPreview(true);
+      previewIsoItem(placement.id, () => [...prev.placements, placement]);
       setLastIsoAddedId(placement.id);
-      setRoomEditMode(true);
       return placement.id;
     },
-    [showToast, editIsoRoom]
+    [showToast, beginRoomEdit, canEditIsoRoom, previewIsoItem, setIsoPreview]
   );
   const duplicateIsoItem = useCallback(id => {
+    if (!canEditIsoRoom()) return;
     const prev = isoRef.current, copy = duplicateIsoPlacement(prev, id);
     if (!copy) { showToast("No clear space to copy that piece 🌿"); return; }
-    editIsoRoom({ ...prev, placements: [...prev.placements, copy] });
+    previewIsoItem(copy.id, () => [...prev.placements, copy]);
     setLastIsoAddedId(copy.id);
     return copy.id;
-  }, [editIsoRoom, showToast]);
+  }, [showToast, canEditIsoRoom, previewIsoItem]);
   const removeIsoItem = useCallback((id) => {
     editIsoRoom((prev) => ({
       ...prev,
       placements: prev.placements.filter((p) => p.id !== id),
     }));
   }, [editIsoRoom]);
-  // Validate the whole turned group before creating an edit. Refusals never
-  // enter history or persistence; the pure rule also handles irregular floors.
+  // Decorate holds the turned group until Place validates and records it.
+  // Calls outside Decorate retain strict placement and floor relocation.
   const rotateIsoItem = useCallback(
     (id, direction = 1) => {
+      if (roomEditMode) return previewIsoItem(id, prev => previewIsoRotation(prev.placements, id, direction, prev));
       const prev = isoRef.current;
       const placements = rotateIsoPlacements(prev.placements, id, direction, prev);
       if (!placements) {
@@ -497,9 +602,10 @@ export function StoreProvider({ children }) {
       if (placements !== prev.placements) editIsoRoom({ ...prev, placements });
       return true;
     },
-    [showToast, editIsoRoom]
+    [showToast, editIsoRoom, roomEditMode, previewIsoItem]
   );
   const setIsoItemTint = useCallback((id, tint, part = 'main') => {
+    if (pendingIsoItemId === id) return previewIsoItem(id, prev => prev.placements.map(p => p.id === id ? withFurnitureColor(p, tint, part) : p));
     editIsoRoom((prev) => ({
       ...prev,
       placements: prev.placements.map((p) => {
@@ -507,8 +613,9 @@ export function StoreProvider({ children }) {
         return withFurnitureColor(p, tint, part);
       }),
     }), `colour:${id}:${part}`);
-  }, [editIsoRoom]);
+  }, [editIsoRoom, pendingIsoItemId, previewIsoItem]);
   const resizeIsoItem = useCallback((id, dimensions, origin) => {
+    if (roomEditMode) return previewIsoItem(id, prev => previewIsoResize(prev.placements, id, dimensions, origin));
     const prev = isoRef.current;
     const placements = resizeIsoPlacements(prev.placements, id, dimensions, prev, origin);
     if (!placements) {
@@ -520,15 +627,20 @@ export function StoreProvider({ children }) {
       editIsoRoom(next);
     }
     return true;
-  }, [showToast, editIsoRoom]);
+  }, [showToast, editIsoRoom, roomEditMode, previewIsoItem]);
   const setIsoItemDecor = useCallback((id, value) => {
+    if (pendingIsoItemId === id) return previewIsoItem(id, prev => prev.placements.map(p => {
+      if (p.id !== id) return p;
+      const { decor: _old, ...rest } = p, decor = cleanShelfDecor(p.item, value);
+      return decor ? { ...rest, decor } : rest;
+    }));
     editIsoRoom(prev => ({ ...prev, placements: prev.placements.map(p => {
       if (p.id !== id) return p;
       const decor = cleanShelfDecor(p.item, value);
       const { decor: _previous, ...rest } = p;
       return decor ? { ...rest, decor } : rest;
     }) }));
-  }, [editIsoRoom]);
+  }, [editIsoRoom, pendingIsoItemId, previewIsoItem]);
   const toggleIsoItem = useCallback((id) => {
     editIsoRoom((prev) => ({
       ...prev,
@@ -776,21 +888,23 @@ export function StoreProvider({ children }) {
   // the edit from the mirror AND the server (the skipped save that looks like a
   // success). Don't re-debounce it.
   useEffect(() => {
-    if (roomSkipSave.current) return;
+    if (roomSkipSave.current || roomEditMode) return;
     writeStored("tasknook.room", JSON.stringify(roomPlacements));
     writeStored(ROOM_DIRTY_KEY, "1");
-  }, [roomPlacements]);
+  }, [roomPlacements, roomEditMode]);
   useEffect(() => {
-    if (roomSkipSave.current) return;
+    if (roomSkipSave.current || roomEditMode) return;
     writeStored("tasknook.isoRoom", JSON.stringify(isoRoom));
     writeStored(ROOM_DIRTY_KEY, "1");
-  }, [isoRoom]);
+  }, [isoRoom, roomEditMode]);
 
   // ONE debounced PUT for both, since they travel together on the wire. It reads
   // the refs rather than the closure so it always sends the latest of each, and
   // clears the boot-skip flag once (it guards the mirrors above too, so it can
   // only be cleared after they've had their chance to run).
   useEffect(() => {
+    clearTimeout(roomSaveTimer.current);
+    if (roomEditMode) return undefined;
     if (roomSkipSave.current) {
       roomSkipSave.current = false;
       return undefined;
@@ -807,7 +921,7 @@ export function StoreProvider({ children }) {
       });
     }, 600);
     return () => clearTimeout(roomSaveTimer.current);
-  }, [roomPlacements, isoRoom, showToast]);
+  }, [roomPlacements, isoRoom, roomEditMode, showToast]);
 
   // ---------- Bootstrap session ----------
   // TaskNook is a single-user local app (SQLite file on this machine), so
@@ -1037,7 +1151,7 @@ export function StoreProvider({ children }) {
         // server), so a failure here must not be console-only.
         console.error("Failed to load room layout:", err);
         showToast("Couldn't sync your room with the server 🌧️");
-      }
+      } finally { setRoomLoaded(true); }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
@@ -1525,6 +1639,7 @@ export function StoreProvider({ children }) {
   // the first friend's room after clicking the second.
   const visitBusyRef = useRef(false);
   const enterCommonRoom = useCallback((sceneId) => {
+    if (roomEditMode) { showToast('Save or cancel your decoration before visiting.'); return false; }
     const session = enterCommonPresence(sceneId);
     if (!session) { showToast("That common place isn't available"); return false; }
     placeRequest.current += 1;
@@ -1535,7 +1650,7 @@ export function StoreProvider({ children }) {
     setLastIsoAddedId(null);
     recordChallengeEvent("common-visited");
     return true;
-  }, [showToast, recordChallengeEvent, enterCommonPresence]);
+  }, [showToast, recordChallengeEvent, enterCommonPresence, roomEditMode, setRoomEditMode]);
   const chooseCommonSeat = useCallback((seatId) => {
     const result = chooseCommonPresenceSeat(seatId);
     if (result === false) {
@@ -1563,12 +1678,13 @@ export function StoreProvider({ children }) {
     hintWalk();
   }, [booting, visiting, commonRoom, roomEditMode, isoPreview, isoRoom, hintWalk]);
   const visitFriend = async (friend) => {
+    if (isRoomEditing()) { showToast('Save or cancel your decoration before visiting.'); return false; }
     if (visitBusyRef.current) return false;
     visitBusyRef.current = true;
     const request = ++placeRequest.current;
     try {
       const data = await api.friendRoom(friend.id);
-      if (request !== placeRequest.current) return false;
+      if (request !== placeRequest.current || isRoomEditing()) return false;
       leaveCommonPresence();
       // A long-ago-added item must not arrive pre-selected (tint picker and
       // all) when the home scene remounts after the visit.
@@ -1739,42 +1855,41 @@ export function StoreProvider({ children }) {
    * survive either path; "mellow" is the default and stored implicitly.
    */
   const setPetIdentity = useCallback((id, patch) => {
+    if (pendingIsoItemId && pendingIsoItemId !== id && !canEditIsoRoom()) return;
     const now = Date.now();
-    setIsoRoom((prev) => {
-      const cur = prev.placements.find((p) => p.id === id);
-      if (!cur || !ISO_ITEMS[cur.item]?.roamer) return prev;
-      const next = { ...cur };
-      if ("name" in patch) {
-        const name = cleanPetName(patch.name);
-        if (name) next.name = name;
-        else delete next.name;
-      }
-      if ("temper" in patch) {
-        const temper = PET_TEMPERS.some((t) => t.key === patch.temper && t.key !== "mellow")
-          ? patch.temper
-          : undefined;
-        if (temper) next.temper = temper;
-        else delete next.temper;
-      }
-      // The coat/breed rides the same identity write — default (first entry)
-      // is stored implicitly, so picking it back just deletes the key.
-      if ("look" in patch) {
-        if (isStorableLook(cur.item, patch.look)) next.look = patch.look;
-        else delete next.look;
-      }
-      if ("petForm" in patch && PET_FORMS.some(({ key }) => key === patch.petForm)) next.petForm = patch.petForm;
-      if ("petSize" in patch) {
-        const size = cleanPetTraits({ petSize: patch.petSize }).petSize;
-        if (size !== undefined) next.petSize = size;
-      }
-      if ("stage" in patch) next.growth = setPetStage(next, patch.stage, now);
-      if (typeof patch.growing === "boolean") next.growth = setPetGrowing(next, patch.growing, now);
-      return {
-        ...prev,
-        placements: prev.placements.map((p) => (p.id === id ? next : p)),
-      };
-    });
-  }, []);
+    const prev = isoRef.current;
+    const cur = prev.placements.find((p) => p.id === id);
+    if (!cur || !ISO_ITEMS[cur.item]?.roamer) return;
+    const next = { ...cur };
+    if ("name" in patch) {
+      const name = cleanPetName(patch.name);
+      if (name) next.name = name;
+      else delete next.name;
+    }
+    if ("temper" in patch) {
+      const temper = PET_TEMPERS.some((t) => t.key === patch.temper && t.key !== "mellow")
+        ? patch.temper
+        : undefined;
+      if (temper) next.temper = temper;
+      else delete next.temper;
+    }
+    // The coat/breed rides the same identity write — default (first entry)
+    // is stored implicitly, so picking it back just deletes the key.
+    if ("look" in patch) {
+      if (isStorableLook(cur.item, patch.look)) next.look = patch.look;
+      else delete next.look;
+    }
+    if ("petForm" in patch && PET_FORMS.some(({ key }) => key === patch.petForm)) next.petForm = patch.petForm;
+    if ("petSize" in patch) {
+      const size = cleanPetTraits({ petSize: patch.petSize }).petSize;
+      if (size !== undefined) next.petSize = size;
+    }
+    if ("stage" in patch) next.growth = setPetStage(next, patch.stage, now);
+    if (typeof patch.growing === "boolean") next.growth = setPetGrowing(next, patch.growing, now);
+    const updated = { ...prev, placements: prev.placements.map(p => p.id === id ? next : p) };
+    isoRef.current = updated;
+    setIsoRoom(updated);
+  }, [canEditIsoRoom, pendingIsoItemId]);
   // The knock lives HERE, not in the Friends panel: drawers close for all
   // sorts of reasons (Escape, a dock click, the arrival effect itself), and
   // a knock timer owned by the panel died with it — the toast promised an
@@ -2459,6 +2574,7 @@ export function StoreProvider({ children }) {
     (key) => {
       // Logic outside the updater: updaters must stay pure (StrictMode
       // double-invokes them) and this one now needs to report failure.
+      if (!canEditIsoRoom() || !beginRoomEdit()) return;
       const prev = roomRef.current;
       if (prev.length >= MAX_ITEMS) {
         showToast(`That's all ${MAX_ITEMS} pieces — put something away first 🪴`);
@@ -2471,9 +2587,8 @@ export function StoreProvider({ children }) {
       const next = [...prev, placement];
       roomRef.current = next;
       setRoomPlacements(next);
-      setRoomEditMode(true); // they'll want to drag the new arrival into place
     },
-    [showToast]
+    [showToast, beginRoomEdit, canEditIsoRoom]
   );
   const removeRoomItem = useCallback((id) => {
     setRoomPlacements((prev) => prev.filter((p) => p.id !== id));
@@ -2618,7 +2733,8 @@ export function StoreProvider({ children }) {
   ]);
 
   const roomStore = useMemo(() => ({
-    cottageView, setCottageView, roomPlacements, roomEditMode, setRoomEditMode,
+    roomDesigns, designsLoading, designsError, designsBusy, designLimit, designNameLimit, reloadDesigns, saveRoomDesign, updateRoomDesign, deleteRoomDesign, loadRoomDesign,
+    cottageView, setCottageView, roomPlacements, roomEditMode, setRoomEditMode, roomEditDirty, roomEditSaving, roomEditConflictIds, pendingIsoItemId, isoPlacementError, placeIsoItem, cancelIsoPlacement, saveRoomEdit, cancelRoomEdit,
     moveRoomItem, addRoomItem, duplicateRoomItem, removeRoomItem,
     applyRoomPreset, clearRoom, setRoomItemTint, isoPreview, setIsoPreview,
     isoRoom, lastIsoAddedId, moveIsoItem, addIsoItem, removeIsoItem,
@@ -2628,7 +2744,8 @@ export function StoreProvider({ children }) {
     setIsoWalls, setIsoWallColor, setIsoLighting, walkIsoPersona,
     setPetIdentity, applyIsoPreset, selfInRoom, setSelfInRoom,
   }), [
-    cottageView, setCottageView, roomPlacements, roomEditMode, setRoomEditMode,
+    roomDesigns, designsLoading, designsError, designsBusy, designLimit, designNameLimit, reloadDesigns, saveRoomDesign, updateRoomDesign, deleteRoomDesign, loadRoomDesign,
+    cottageView, setCottageView, roomPlacements, roomEditMode, setRoomEditMode, roomEditDirty, roomEditSaving, roomEditConflictIds, pendingIsoItemId, isoPlacementError, placeIsoItem, cancelIsoPlacement, saveRoomEdit, cancelRoomEdit,
     moveRoomItem, addRoomItem, duplicateRoomItem, removeRoomItem,
     applyRoomPreset, clearRoom, setRoomItemTint, isoPreview, setIsoPreview,
     isoRoom, lastIsoAddedId, moveIsoItem, addIsoItem, removeIsoItem,

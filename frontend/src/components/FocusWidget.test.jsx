@@ -14,6 +14,32 @@ vi.mock("../timer", () => ({ useTimer: () => timer }));
 vi.mock("../store", () => ({ useTaskStore: () => ({ activeTask: { name: "A thoughtful task with a very long title" }, sessionDays: {}, dailyGoal: 60 }) }));
 afterEach(() => { cleanup(); delete window.pywebview; vi.clearAllMocks(); Object.assign(timer, { remaining: 1500, running: false, phase: "focus", timerMode: "timer", elapsed: 0 }); });
 
+it('keeps keyboard focus on the same transport control when starting and pausing', () => {
+  const { rerender } = render(<HudFocusCard />);
+  const start = screen.getByRole('button', { name: 'Start focusing' });
+  start.focus();
+  fireEvent.click(start);
+  expect(timer.startTimer).toHaveBeenCalledOnce();
+  timer.running = true;
+  rerender(<HudFocusCard />);
+  expect(screen.getByRole('button', { name: 'Pause' })).toBe(start);
+  expect(document.activeElement).toBe(start);
+  fireEvent.click(start);
+  expect(timer.pauseTimer).toHaveBeenCalledOnce();
+});
+
+it('expands timer settings in place and keeps their controls when closed', () => {
+  render(<HudFocusCard />);
+  const options = screen.getByRole('button', { name: 'Timer options' });
+  expect(screen.queryByRole('button', { name: 'Stopwatch' })).toBeNull();
+  fireEvent.click(options);
+  const stopwatch = screen.getByRole('button', { name: 'Stopwatch' });
+  fireEvent.click(options);
+  expect(screen.queryByRole('button', { name: 'Stopwatch' })).toBeNull();
+  fireEvent.click(options);
+  expect(screen.getByRole('button', { name: 'Stopwatch' })).toBe(stopwatch);
+});
+
 it("uses the existing timer actions and provides its own way back to the room", () => {
   const expand = vi.fn();
   render(<HudFocusCard compact onExpand={expand} />);

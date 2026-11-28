@@ -15,7 +15,7 @@ place with simulated neighbours.
 > More of it: **[screenshots](docs/screenshots)** — every room preset, the
 > weather modes, visiting a friend, and the panels.
 
-> **Just want to use it?** Download **`TaskNook.exe`** from the repo root and
+> **Just want to use it?** Download **[TaskNook.exe](https://github.com/jaguan2/TaskNook/releases/latest/download/TaskNook.exe)** and
 > double-click it — that's the whole app in one file, no Python or Node needed.
 > (macOS: clone the repo and run **`TaskNook.command`**.)
 
@@ -69,7 +69,7 @@ WebView2 runtime, macOS uses WebKit).
 
 | Platform | File | Notes |
 |---|---|---|
-| Windows | **`TaskNook.exe`** | Standalone — Python, the server and the app are all bundled inside. Nothing to install. |
+| Windows | **[TaskNook.exe](https://github.com/jaguan2/TaskNook/releases/latest/download/TaskNook.exe)** | Standalone — Python, the server and the app are all bundled inside. Nothing to install. |
 | macOS | **`TaskNook.command`** | Needs Python + Node. First time: `chmod +x TaskNook.command`. |
 | Linux | `TaskNook.command` | Also needs system WebKit, e.g. `sudo apt install python3-gi gir1.2-webkit2-4.1`. Without it, TaskNook falls back to opening in your browser. |
 
@@ -97,16 +97,16 @@ Bundle everything — Python, the server, and the built SPA — into one
 double-clickable executable with [PyInstaller](https://pyinstaller.org/).
 
 **Easiest:** run `build-exe.bat` from the repo root. It builds the frontend,
-installs `requirements-desktop.txt` + `pyinstaller`, and packages `desktop.py`
+installs `requirements-desktop-build.txt`, and packages `desktop.py`
 into **`TaskNook.exe`** at the repo root (one file, no console window),
 replacing the existing one.
 
-It overwrites **`TaskNook.exe` at the repo root** — which is committed on
-purpose, so visitors can download and run it without building anything. Your
+It overwrites **`TaskNook.exe` at the repo root**, an ignored local build output.
+Public downloads live in [GitHub Releases](https://github.com/jaguan2/TaskNook/releases). Your
 tasks live in `%LOCALAPPDATA%\TaskNook\tasknook.db`, never inside the
 read-only bundle, so replacing the exe never touches your data.
 
-**Update notifications:** packaged builds check the `main` branch for a newer
+**Update notifications:** packaged builds check the latest GitHub Release for a newer
 build in the background on every launch, then every six hours while open.
 Startup checks run even if the previous launch checked recently.
 An available update offers to open the executable download in your browser.
@@ -114,20 +114,27 @@ Close TaskNook, replace the old executable with the downloaded one, and reopen
 it; tasks and settings stay in `%LOCALAPPDATA%\TaskNook`. Cancelling keeps the
 app running and postpones the next reminder for a day. Offline checks quietly
 retry later. This is a download reminder, not an automatic installer.
-Copies from before this feature need one manual update to gain notifications.
+Existing builds using the old repository download need one manual download
+from Releases to switch to the new update feed.
 
-**Publishing an update:** run `build-exe.bat`, then commit and push
-**both `TaskNook.exe` and `desktop-update.json` in the same commit** to `main`.
-The script stamps the executable with its build identity and generates the
-matching manifest only after packaging succeeds. Ordinary source/docs pushes
-without a new build do not trigger a notification. No GitHub Release or token
-is required. For a separate development build, set
-`TASKNOOK_UPDATE_CHANNEL=dev` before building and publish both files to `dev`;
-that executable follows `dev`. The default stays `main` even when building
-from a local development branch. Set `TASKNOOK_NO_UPDATE_CHECK=1` when launching
+**Publishing an update:** commit and push source changes to `main`. GitHub Actions
+builds and verifies the Windows executable, runs its isolated startup self-test,
+and publishes `TaskNook.exe` plus its matching `desktop-update.json` as a new
+Release only after all CI jobs pass. The download link above always follows the
+latest stable Release. Pull requests retain a test build as an Actions artifact
+but never publish. You can also rerun CI manually on `main`. The workflow uses
+GitHub's built-in token; no personal token is required. Until the first successful
+release run, the new download link will not have an asset to serve.
+
+Do not commit local build outputs. Release publication creates a tag pointing to
+the exact source commit and uploads both assets before making the Release public.
+For local development builds, `TASKNOOK_UPDATE_CHANNEL=dev` selects an optional
+manually maintained `desktop-dev` prerelease feed; CI publishes stable `main`
+builds only. The default stays `main` even from a development branch.
+Set `TASKNOOK_NO_UPDATE_CHECK=1` when launching
 to disable checks. Source launches and `TASKNOOK_SELFTEST` never check online.
 
-> **The PyInstaller flags in `build-exe.bat` are the authoritative list — read
+> **The PyInstaller flags in `scripts/desktop_package.py` are the authoritative list — read
 > them there rather than copying them here** (this README has drifted from
 > them twice already). They aren't optional decoration:
 >
@@ -207,12 +214,12 @@ API under `/api`. In development, Vite proxies `/api` to Flask automatically.
 
 ## Project structure
 
-Everything a user needs sits at the repo root: the app itself and the launchers.
+Windows downloads live in GitHub Releases; source launchers live at the repo root.
 The source lives in `backend/` + `frontend/`.
 
 ```
 TaskNook/
-├── TaskNook.exe              # Windows: double-click → the whole app, standalone
+├── TaskNook.exe              # Ignored local build; public download in Releases
 ├── TaskNook.command          # macOS/Linux one-click launcher (needs Python + Node)
 ├── build-exe.bat             # Rebuilds TaskNook.exe from source
 ├── desktop.py                # Native-window launcher (pywebview + waitress)
@@ -279,7 +286,7 @@ TaskNook/
 
 > Generated files live in `frontend/dist/`, `frontend/art-sheet/` and `build/`;
 > PyInstaller also creates `TaskNook.spec`. These are gitignored. The shipping
-> `TaskNook.exe` and its matching `desktop-update.json` are committed on purpose.
+> `TaskNook.exe` and its matching `desktop-update.json` are also ignored; CI publishes them as Release assets.
 
 ---
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CalendarDays,
@@ -15,6 +15,18 @@ import {
 } from "lucide-react";
 import { readStored, writeStored } from "../services/storage";
 import { useI18n } from "../i18n/I18nProvider";
+import StateIcon from './StateIcon';
+import { useSelectionFeedback } from '../hooks/useSelectionFeedback';
+
+function DockItem({ item, selected, onSelect, showLabel, hideLabel, t }) {
+  const feedbackRef = useSelectionFeedback(selected);
+  return <button ref={feedbackRef} onClick={() => onSelect(item.key)}
+    onPointerEnter={event => showLabel(event, item)} onPointerLeave={hideLabel}
+    onFocus={event => showLabel(event, item)} onBlur={hideLabel} aria-pressed={selected}
+    className={`dock-item pill relative grid h-10 w-10 shrink-0 place-items-center transition ${selected ? 'bg-glow text-plum' : 'text-cream hover:bg-white/10'}`}>
+    <item.Icon size={17} /><span className="sr-only">{t(item.labelKey)}</span>
+  </button>;
+}
 
 // Lucide stroke icons, not emoji: they inherit the theme's text colour and
 // render identically on every OS (Windows emoji looked out of place — user
@@ -39,6 +51,7 @@ export default function Dock({ active, onSelect, onWarm, challengesEnabled = tru
     () => readStored("tasknook.dockCollapsed") === "1"
   );
   const [tooltip, setTooltip] = useState(null);
+  const itemsId = useId();
   const showLabel = (event, item) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const narrow = window.innerWidth < 600;
@@ -69,48 +82,25 @@ export default function Dock({ active, onSelect, onWarm, challengesEnabled = tru
         className="dock-surface glass flex flex-col gap-1.5 rounded-3xl p-1.5 shadow-soft"
         data-collapsed={collapsed ? "true" : "false"}
       >
-        {collapsed ? (
           <button
-            title={t("dock.open")}
-            aria-label={t("dock.open")}
+            title={t(collapsed ? 'dock.open' : 'dock.collapse')}
+            aria-label={t(collapsed ? 'dock.open' : 'dock.collapse')}
+            aria-expanded={!collapsed} aria-controls={itemsId}
             onClick={toggle}
-            className="dock-open pill grid h-10 w-10 place-items-center text-cream transition hover:bg-white/10"
+            className="dock-toggle pill grid h-10 w-10 shrink-0 place-items-center text-cream transition hover:bg-white/10"
           >
-            <Menu size={18} />
+            <StateIcon active={!collapsed} off={Menu} on={ChevronLeft} size={17} className="dock-collapse-icon" />
           </button>
-        ) : (
-          <>
-            <button
-              title={t("dock.collapse")}
-              aria-label={t("dock.collapse")}
-              onClick={toggle}
-              className="dock-collapse pill grid h-5 w-10 shrink-0 place-items-center text-petal/50 transition hover:bg-white/10 hover:text-cream"
-            >
-              <ChevronLeft className="dock-collapse-icon" size={13} />
-            </button>
+          <div id={itemsId} className="dock-disclosure" data-open={!collapsed ? 'true' : 'false'}
+            aria-hidden={collapsed} inert={collapsed ? '' : undefined}>
             <div className="dock-items flex min-h-0 flex-col gap-1.5 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               onScroll={() => setTooltip(null)}>
             {ITEMS.filter(item => item.key !== 'challenges' || challengesEnabled).map((item) => (
-              <button
-                key={item.key}
-                onClick={() => onSelect(item.key)}
-                onPointerEnter={(event) => showLabel(event, item)}
-                onPointerLeave={() => setTooltip(null)}
-                onFocus={(event) => showLabel(event, item)}
-                onBlur={() => setTooltip(null)}
-                className={`dock-item pill relative grid h-10 w-10 shrink-0 place-items-center transition ${
-                  active.includes(item.key)
-                    ? "bg-glow text-plum"
-                    : "text-cream hover:bg-white/10"
-                }`}
-              >
-                <item.Icon size={17} />
-                <span className="sr-only">{t(item.labelKey)}</span>
-              </button>
+              <DockItem key={item.key} item={item} selected={active.includes(item.key)}
+                onSelect={onSelect} showLabel={showLabel} hideLabel={() => setTooltip(null)} t={t} />
             ))}
             </div>
-          </>
-        )}
+          </div>
       </div>
       {tooltip && createPortal(
         <span aria-hidden="true" className="dock-tooltip pointer-events-none fixed z-50 whitespace-nowrap rounded-lg bg-night/90 px-2 py-1 text-xs text-cream"

@@ -1,3 +1,4 @@
+import { saveDecoration } from './decoration-helpers.mjs';
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
@@ -155,11 +156,13 @@ test('real model hit targets, recoloring and light switches preserve the saved r
   await expect(seat).toHaveAttribute('data-model-source', 'glb');
   await ready(page);
   expect(await hash('[data-placement-id="seat"] image')).not.toBe(before);
+  await saveDecoration(page, true);
   await expect.poll(async () => {
     const saved = await request.get('/api/room', { headers });
     const values = (await saved.json()).iso.placements;
     return { tint: values.find(value => value.id === 'seat').tint, off: values.find(value => value.id === 'lamp').off };
   }).toEqual({ tint: '#c78d65', off: true });
+  await saveDecoration(page);
   await page.reload();
   await expect(page.locator('[data-placement-id="seat"] [data-catalog-model]')).toHaveAttribute('data-model-color', '#c78d65');
   await ready(page);
@@ -192,6 +195,7 @@ for (const rotation of [0, 1, 2, 3]) {
     const stored = await request.get('/api/room', { headers });
     const rotationsExplicit = values => values.map(value => ({ ...value, rot: value.rot || 0 }));
     expect(rotationsExplicit((await stored.json()).iso.placements)).toEqual(rotationsExplicit(placements));
+    await saveDecoration(page);
     await page.reload();
     await expect(page.locator('[data-placement-id="seat-armchair"] [data-model-source="glb"]')).toBeVisible();
     await ready(page);
@@ -258,8 +262,10 @@ test('shelves customize only in Decorate, preserve normal panning, and survive r
   await expect(shelf).toHaveAttribute('data-shelf-layout', 'mixed');
   expect(await other.locator('image').getAttribute('href')).toBe(originalOther);
   await page.screenshot({ path: testInfo.outputPath('shelf-customization.png') });
+  await saveDecoration(page, true);
   await expect.poll(async () => (await (await request.get('/api/room', { headers })).json()).iso.placements.find(p => p.id === 'one').decor).toEqual({ layout: 'mixed', bookColor: '#8a79b5' });
   await page.getByRole('button', { name: 'Deselect furniture' }).click();
+  await saveDecoration(page);
   await page.reload();
   await ready(page);
   await expect(shelf).toHaveAttribute('data-shelf-layout', 'mixed');

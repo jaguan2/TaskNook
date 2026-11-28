@@ -1,6 +1,55 @@
 import { expect, it } from 'vitest';
-import { duplicateIsoPlacement, footOf, footprintFree, footprintsOverlap, moveIsoPlacements, resizeIsoPlacements, rotateIsoPlacements, seatFor, surfaceFor } from './isoRoom';
+import { duplicateIsoPlacement, footOf, footprintFree, footprintsOverlap, moveIsoPlacements, resizeIsoPlacements, roomDraftError, furniturePlacementError, previewIsoRotation, previewIsoResize, rotateIsoPlacements, seatFor, seatedPlacement, surfaceFor } from './isoRoom';
 const size = { w: 8, d: 8 };
+it('allows existing layering but prevents a draft from adding solid overlap or losing floor', () => {
+  const shelf = { id: 'shelf', item: 'bookshelf', gx: 1, gy: 1, dimensions: { w: 3, d: .5 } };
+  const cabinet = { id: 'cabinet', item: 'wardrobe', gx: 1, gy: 2 };
+  const before = { ...size, placements: [shelf, cabinet] };
+  const turned = { ...before, placements: [{ ...shelf, rot: 1 }, cabinet] };
+  expect(roomDraftError(before, turned)).toBe('Bookshelf overlaps Wardrobe — move one before saving.');
+  expect(roomDraftError(turned, { ...turned, placements: [{ ...shelf, rot: 1, tint: '#112233' }, cabinet] })).toBeNull();
+  expect(roomDraftError(before, { ...turned, placements: [{ ...shelf, rot: 1 }, { ...cabinet, gx: 5 }] })).toBeNull();
+  expect(roomDraftError(before, { ...size, placements: [{ ...shelf, gx: 7 }] })).toBe('Move Bookshelf onto clear floor before saving.');
+});
+it.each([-1, 1])('refuses solid intersections when turning in direction %s', direction => {
+  const shelf = { id: 'shelf', item: 'bookshelf', gx: 1, gy: 1, dimensions: { w: 3, d: .5 } };
+  const cabinet = { id: 'cabinet', item: 'wardrobe', gx: 1, gy: 2 };
+  expect(rotateIsoPlacements([shelf, cabinet], shelf.id, direction, size)).toBeNull();
+  expect(rotateIsoPlacements([shelf], shelf.id, direction, size)).toEqual([{ ...shelf, rot: direction === 1 ? 1 : 3 }]);
+});
+
+it('retains floor-edge relocation and layered surfaces when turning', () => {
+  const shelf = { id: 'shelf', item: 'bookshelf', gx: 1, gy: 1, dimensions: { w: 1, d: 1.5 } };
+  expect(rotateIsoPlacements([shelf], shelf.id, 1, { w: 3, d: 3, mask: ['111', '110', '110'] }))
+    .toEqual([{ ...shelf, gx: .5, rot: 1 }]);
+  const desk = { id: 'desk', item: 'desk', gx: 1, gy: 1 };
+  const mug = { id: 'mug', item: 'mug', gx: 1.5, gy: 1.5 };
+  const turned = rotateIsoPlacements([desk, mug], desk.id, 1, size);
+  expect(turned[0]).toEqual({ ...desk, rot: 1 });
+  expect(surfaceFor(turned[1], turned).placement.id).toBe('desk');
+  const wall = { id: 'wall', item: 'wallshelf', gx: 1, gy: 0 };
+  expect(rotateIsoPlacements([desk, wall], wall.id, 1, size)[1]).toEqual({ ...wall, gx: 0, rot: 1 });
+});
+
+it('keeps separate floor sitters at their chosen spots when moving a shared rug', () => {
+  const rug = { id: 'rug', item: 'squarerug', gx: 1, gy: 1 };
+  const people = [
+    { id: 'a', item: 'resident', gx: 1, gy: 1 },
+    { id: 'b', item: 'resident', gx: 2, gy: 2 },
+  ];
+  const moved = moveIsoPlacements([rug, ...people], rug.id, 2, 1, size);
+  expect(moved.slice(1)).toEqual([
+    { id: 'a', item: 'resident', gx: 2, gy: 1 },
+    { id: 'b', item: 'resident', gx: 3, gy: 2 },
+  ]);
+  expect(moved.slice(1).map(p => {
+    const resolved = seatedPlacement(p, seatFor(p, moved));
+    return { gx: resolved.gx, gy: resolved.gy, pose: resolved._seatPose };
+  })).toEqual([
+    { gx: 2, gy: 1, pose: 'crossed' },
+    { gx: 3, gy: 2, pose: 'crossed' },
+  ]);
+});
 it('allows supported and layered moves while refusing new solid intersections', () => {
   const desk = { id: 'desk', item: 'desk', gx: 1, gy: 1 };
   const mug = { id: 'mug', item: 'mug', gx: 5, gy: 5 };
@@ -61,4 +110,17 @@ it('refuses a shrink that merges tabletop props and accepts one that keeps them 
   expect(footprintsOverlap(resized[1], resized[2])).toBe(false);
   for (const p of resized.slice(1)) expect(surfaceFor(p, resized).placement.id).toBe(desk.id);
   expect(original[0].dimensions).toEqual({ w: 4, d: 2 });
+});
+
+it('checks equipment overhang in its rotated axes while holding a desk', () => {
+  const placements = [
+    { id: 'desk', item: 'desk', gx: 1, gy: 1, dimensions: { w: 4, d: 1 } },
+    { id: 'computer', item: 'computer', gx: 1.5, gy: 1 },
+  ];
+  const before = { ...size, placements };
+  const turned = { ...before, placements: previewIsoRotation(placements, 'desk', 1, size) };
+  expect(furniturePlacementError(before, turned)).toBeNull();
+  const deep = { ...before, placements: [{ ...placements[0], dimensions: { w: 4, d: 2 } }, { ...placements[1], rot: 1 }] };
+  const shrunk = { ...deep, placements: previewIsoResize(deep.placements, 'desk', { w: 4, d: 1 }) };
+  expect(furniturePlacementError(deep, shrunk)).toContain('Leave enough space for');
 });

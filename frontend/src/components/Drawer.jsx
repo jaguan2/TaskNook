@@ -1,8 +1,10 @@
-import { useRef } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import { motion, useDragControls } from "framer-motion";
-import { Pin, X } from "lucide-react";
+import { Pin, PinOff, X } from "lucide-react";
 import { shouldDismissAtEdge } from "../lib/widgetDrag";
 import { useI18n } from "../i18n/I18nProvider";
+import StateIcon from './StateIcon';
+import { useSelectionFeedback } from '../hooks/useSelectionFeedback';
 
 export default function Drawer({
   title,
@@ -13,15 +15,28 @@ export default function Drawer({
   offset = 0,
   zIndex = 30,
   onPointerDownCapture,
+  reduceMotion = false,
   children,
 }) {
   const { t } = useI18n();
   const dragControls = useDragControls();
   const drawerRef = useRef(null);
+  const titleId = useId();
+  const titleRef = useRef(null);
+  const opener = useRef(document.activeElement);
+  const keyboardOpen = useRef(opener.current?.matches?.(':focus-visible'));
+  const pinRef = useSelectionFeedback(pinned);
+  useLayoutEffect(() => {
+    const drawer = drawerRef.current, trigger = opener.current;
+    return () => {
+      if (drawer?.contains(document.activeElement) && trigger?.isConnected) trigger.focus({ preventScroll: true });
+    };
+  }, []);
 
   return (
     <motion.aside
       ref={drawerRef}
+      role="region" aria-labelledby={titleId}
       key="drawer"
       drag
       dragListener={false}
@@ -32,10 +47,14 @@ export default function Drawer({
         if (shouldDismissAtEdge(drawerRef.current?.getBoundingClientRect())) onClose();
       }}
       onPointerDownCapture={onPointerDownCapture}
-      initial={{ x: 420, opacity: 0 }}
+      initial={{ x: reduceMotion ? 0 : 420, opacity: 0 }}
       animate={{ x: 0, opacity: 1 }}
-      exit={{ x: 420, opacity: 0 }}
-      transition={{ type: "spring", stiffness: 430, damping: 38 }}
+      exit={{ x: reduceMotion ? 0 : 420, opacity: 0 }}
+      transition={reduceMotion ? { duration: .08 } : { type: "spring", stiffness: 430, damping: 38 }}
+      onAnimationComplete={() => {
+        // Honour focus already moved by the user or by a panel's own editor.
+        if (keyboardOpen.current && document.activeElement === opener.current) titleRef.current?.focus({ preventScroll: true });
+      }}
       // Positioned with explicit top/bottom (not a translate-y class):
       // framer-motion writes its own inline `transform` for the slide/drag,
       // which would silently overwrite any Tailwind translate and leave the
@@ -62,19 +81,20 @@ export default function Drawer({
         title={t("drawer.drag")}
         className="flex cursor-grab items-start justify-between border-b border-white/10 px-5 py-4 active:cursor-grabbing"
       >
-        <div>
-          <h2 className="font-display text-lg font-bold text-cream">{title}</h2>
+        <div className="ui-stage-heading">
+          <h2 id={titleId} ref={titleRef} tabIndex={-1} className="font-display text-lg font-bold text-cream">{title}</h2>
           {subtitle && <p className="text-xs text-petal/70">{subtitle}</p>}
         </div>
         <div className="flex items-center gap-1">
           <button
+            ref={pinRef} aria-pressed={pinned}
             onClick={onTogglePin}
             title={pinned ? t("drawer.unpin") : t("drawer.pin")}
             className={`pill grid h-8 w-8 place-items-center transition ${
               pinned ? "bg-glow text-plum" : "text-cream hover:bg-white/10"
             }`}
           >
-            <Pin size={15} />
+            <StateIcon active={pinned} off={Pin} on={PinOff} size={15} />
           </button>
           <button
             onClick={onClose}
@@ -86,7 +106,7 @@ export default function Drawer({
           </button>
         </div>
       </header>
-      <div className="cozy-scroll flex-1 overflow-y-auto px-5 py-4">{children}</div>
+      <div className="cozy-scroll ui-stage-content flex-1 overflow-y-auto px-5 py-4">{children}</div>
     </motion.aside>
   );
 }

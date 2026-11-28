@@ -82,6 +82,18 @@ describe("task detail editing", () => {
 });
 
 describe("task groups", () => {
+  it('expands group creation from the same button and Escape cancels without saving', () => {
+    render(<HudTasks onOpenTasks={() => {}} />);
+    const group = screen.getByRole('button', { name: 'New group' });
+    fireEvent.click(group);
+    const input = screen.getByPlaceholderText('Group name');
+    expect(screen.getByRole('button', { name: 'New group' })).toBe(group);
+    fireEvent.change(input, { target: { value: 'Do not save' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(document.activeElement).toBe(group);
+    expect(screen.queryByPlaceholderText('Group name')).toBeNull();
+    expect(mockStore.addTaskGroup).not.toHaveBeenCalled();
+  });
   it("renames a group in place", async () => {
     mockStore.taskGroups = ["Work"];
     mockStore.orderedTasks = [{ ...task, group: "Work" }];

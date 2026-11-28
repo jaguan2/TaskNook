@@ -1,3 +1,4 @@
+import { saveDecoration } from './decoration-helpers.mjs';
 import { expect, test } from '@playwright/test';
 
 const OPTIONS = [['spindlechair', 'Spindle chair', '#9a704d'], ['foldingchair', 'Folding chair', '#ba9b80'],
@@ -33,6 +34,7 @@ test('new chairs are real catalog options with saved colours and four facings al
     await expect(tile.locator(`[data-catalog-model="${key}"]`)).toHaveAttribute('data-model-source', 'glb');
     await tile.click();
     await expect(drawer).toHaveCount(0);
+    await saveDecoration(page);
     await expect.poll(async () => (await saved()).filter(p => p.item === key).length).toBe(1);
   }
   // Arrange a readable review using the pieces just placed through the picker.
@@ -42,6 +44,7 @@ test('new chairs are real catalog options with saved colours and four facings al
   const ids = Object.fromEntries(placements.map(piece => [piece.item, piece.id]));
   placements.push({ id: 'you', item: 'you', gx: 4.4, gy: 3.7 });
   expect((await request.put('/api/room', { headers, data: room(placements) })).ok()).toBe(true);
+  await saveDecoration(page);
   await page.reload(); await ready(page);
   await page.getByRole('button', { name: 'Room', exact: true }).click();
   await page.getByRole('button', { name: /Decorate the room/ }).click();
@@ -57,9 +60,11 @@ test('new chairs are real catalog options with saved colours and four facings al
     await page.getByRole('button', { name: 'Colours', exact: true }).click();
     await page.getByRole('textbox', { name: 'Finish colour hex' }).fill(hex);
     await expect(model).toHaveAttribute('data-model-color', hex); await ready(page);
+    await saveDecoration(page, true);
     await expect.poll(async () => (await saved()).find(p => p.id === id).tint).toBe(hex);
     await page.getByRole('button', { name: 'Deselect furniture', exact: true }).click();
   }
+  await saveDecoration(page);
   await page.reload(); await ready(page);
   for (const [key, , hex] of OPTIONS) {
     const model = page.locator(`[data-placement-id="${ids[key]}"] [data-catalog-model="${key}"]`).first();

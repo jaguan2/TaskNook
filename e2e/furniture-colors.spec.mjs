@@ -1,3 +1,4 @@
+import { saveDecoration } from './decoration-helpers.mjs';
 import { expect, test } from '@playwright/test';
 
 async function ready(page) {
@@ -87,10 +88,12 @@ test('one bed has independent saved material colours, including its sleeping cov
     else expect(coverAfter).toBe(coverBefore);
   }
   const savedRoom = async () => (await (await request.get('/api/room', { headers })).json()).iso;
+  await saveDecoration(page, true);
   await expect.poll(async () => (await savedRoom()).placements.find(p => p.id === 'one'))
     .toMatchObject({ tint: '#506b9c', colors: { frame: '#885533', sheets: '#d8b8a8', pillows: '#d891a9' } });
   expect((await savedRoom()).placements.filter(p => p.item === 'bed')).toHaveLength(2);
   await page.screenshot({ path: testInfo.outputPath('bed-material-colors.png') });
+  await saveDecoration(page);
   await page.reload();
   await expect(model('one')).toHaveAttribute('data-model-source', 'glb');
   await ready(page);
@@ -104,6 +107,7 @@ test('one bed has independent saved material colours, including its sleeping cov
   await page.getByRole('combobox', { name: 'Furniture part' }).selectOption('pillows');
   await expect(page.getByRole('textbox', { name: 'Pillows colour hex' })).toHaveValue('#d891a9');
   await page.getByRole('button', { name: 'Reset pillows colour' }).click();
+  await saveDecoration(page, true);
   await expect.poll(async () => (await savedRoom()).placements.find(p => p.id === 'one').colors)
     .toEqual({ frame: '#885533', sheets: '#d8b8a8' });
   await page.getByRole('button', { name: 'Deselect furniture' }).click();
@@ -114,11 +118,13 @@ test('one bed has independent saved material colours, including its sleeping cov
   await page.getByRole('textbox', { name: 'Finish colour hex' }).fill('#b385b8');
   await ready(page);
   expect(await imageDigest(model('chair'))).not.toBe(chairBefore);
+  await saveDecoration(page, true);
   await expect.poll(async () => (await savedRoom()).placements.find(p => p.id === 'chair').tint).toBe('#b385b8');
   await page.getByRole('button', { name: 'Deselect furniture' }).click();
   await expect(customizer).toHaveCount(0);
 
   // The occupied bed's foreground cover survives saving and reload as well.
+  await saveDecoration(page);
   await page.reload();
   await expect(page.locator('[data-model-part="duvet"]')).toHaveAttribute('data-model-source', 'glb');
   await ready(page);

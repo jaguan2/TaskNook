@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { furnitureDimensions, RESIZABLE_FURNITURE } from '../lib/furnitureDimensions';
-import { resizeIsoPlacements } from '../lib/isoRoom';
+import { previewIsoResize, resizeIsoPlacements } from '../lib/isoRoom';
 import { useEventCallback } from './useEventCallback';
 import { resizeFurnitureAtCorner, resizeFurnitureFromCorner } from '../lib/furnitureResize';
 
@@ -19,9 +19,7 @@ export function useFurnitureResize({ placements, size, editMode, onResize, toGri
     releaseCapture(state);
     setPreview(null);
     if (event?.type === 'pointerup' && state.moved && (state.changed || state.blocked)) {
-      // Commit the last clear size when a drag reaches an obstacle. If no
-      // size was clear, let the store explain the refused resize once.
-      const target = state.changed ? state.lastValid : state.attempted;
+      const target = state.attempted;
       if (state.corner === 'front') onResize?.(state.id, target.dimensions);
       else onResize?.(state.id, target.dimensions, target.origin);
     }
@@ -40,11 +38,11 @@ export function useFurnitureResize({ placements, size, editMode, onResize, toGri
     active.current = {
       id: placement.id, placement, corner, point,
       clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId,
-      original, lastValid: original,
+      original,
       attempted: null,
       moved: false, changed: false, blocked: false,
     };
-    setPreview({ id: placement.id, ...active.current.lastValid, blocked: false });
+    setPreview({ id: placement.id, ...original, blocked: false });
     svgRef.current?.setPointerCapture?.(event.pointerId);
   });
 
@@ -65,12 +63,9 @@ export function useFurnitureResize({ placements, size, editMode, onResize, toGri
     state.moved = true;
     state.attempted = target;
     state.blocked = !valid;
-    if (valid) {
-      state.lastValid = target;
-      state.changed = valid !== placements;
-    }
+    state.changed = !!valid && valid !== placements;
     setPreview(previous => {
-      const next = { id: state.id, ...state.lastValid, blocked: !valid };
+      const next = { id: state.id, ...target, blocked: !valid };
       return previous?.dimensions?.w === next.dimensions?.w && previous?.dimensions?.d === next.dimensions?.d &&
         previous?.origin?.gx === next.origin.gx && previous?.origin?.gy === next.origin.gy && previous?.blocked === next.blocked ? previous : next;
     });
@@ -109,7 +104,7 @@ export function useFurnitureResize({ placements, size, editMode, onResize, toGri
   }, [releaseCapture]);
 
   const rendered = useMemo(() => preview
-    ? resizeIsoPlacements(placements, preview.id, preview.dimensions, size, preview.origin) || placements
-    : placements, [placements, preview, size]);
+    ? previewIsoResize(placements, preview.id, preview.dimensions, preview.origin) || placements
+    : placements, [placements, preview]);
   return { start, move, end, keyboard, placements: rendered, active: !!preview, blockedId: preview?.blocked ? preview.id : null };
 }

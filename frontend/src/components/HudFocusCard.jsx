@@ -1,5 +1,5 @@
 import { useI18n } from "../i18n/I18nProvider";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatClock } from "../lib/time";
 import { motion, useDragControls, useMotionValue } from "framer-motion";
 import { Check, ChevronLeft, Flame, Hourglass, Pause, Play, Settings2, Target, Timer } from "lucide-react";
@@ -9,6 +9,9 @@ import { focusStreak, localTodayISO } from "../lib/stats";
 import { useArmed } from "../hooks/useArmed";
 import { shouldDismissAtEdge } from "../lib/widgetDrag";
 import FocusWidget from "./FocusWidget";
+import StateIcon from './StateIcon';
+import Expandable from './Expandable';
+import { useSelectionFeedback } from '../hooks/useSelectionFeedback';
 
 const BREAK_PRESETS = [3, 5, 10];
 const ROUND_PRESETS = [2, 3, 4, 6];
@@ -51,6 +54,8 @@ export default function HudFocusCard({ compact = false, onEdgeDismiss, onExpand 
   } = useTimer();
   const { activeTask, sessionDays, dailyGoal } = useTaskStore();
   const [expanded, setExpanded] = useState(false);
+  const optionsId = useId();
+  const transportRef = useSelectionFeedback(running);
   const dragControls = useDragControls();
   const cardRef = useRef(null);
   // Returning from the widget creates the HUD's DOM again. Its boot-only
@@ -147,7 +152,7 @@ export default function HudFocusCard({ compact = false, onEdgeDismiss, onExpand 
           </h1>
         )}
 
-        <div className="glass relative w-full rounded-2xl px-4 pb-3 pt-2 shadow-soft">
+        <div className="focus-card-surface glass relative w-full rounded-2xl px-4 pb-3 pt-2 shadow-soft">
           <div
             onPointerDown={(e) => dragControls.start(e)}
             title={ui("timer.drag")}
@@ -231,25 +236,13 @@ export default function HudFocusCard({ compact = false, onEdgeDismiss, onExpand 
             >
               {confirmReset ? ui("common.sure") : "✕"}
             </button>
-            {!running ? (
-              <button
-                onClick={startTimer}
-                title={stopwatch ? ui("timer.startTracking") : ui("timer.startFocus")}
-                aria-label={stopwatch ? ui("timer.startTracking") : ui("timer.startFocus")}
-                className="pill grid h-9 w-12 place-items-center bg-glow text-plum shadow-soft hover:bg-amber"
-              >
-                <Play size={16} />
-              </button>
-            ) : (
-              <button
-                onClick={pauseTimer}
-                title={ui("timer.pause")}
-                aria-label={ui("timer.pause")}
-                className="pill grid h-9 w-12 place-items-center bg-blush text-plum shadow-soft hover:bg-rose"
-              >
-                <Pause size={16} />
-              </button>
-            )}
+            <button ref={transportRef}
+              onClick={running ? pauseTimer : startTimer}
+              title={running ? ui('timer.pause') : stopwatch ? ui('timer.startTracking') : ui('timer.startFocus')}
+              aria-label={running ? ui('timer.pause') : stopwatch ? ui('timer.startTracking') : ui('timer.startFocus')}
+              className={`pill grid h-9 w-12 place-items-center text-plum shadow-soft ${running ? 'bg-blush hover:bg-rose' : 'bg-glow hover:bg-amber'}`}>
+              <StateIcon active={running} off={Play} on={Pause} />
+            </button>
             {stopwatch && (
               <button
                 onClick={finishStopwatch}
@@ -266,18 +259,19 @@ export default function HudFocusCard({ compact = false, onEdgeDismiss, onExpand 
               title={ui("timer.options")}
               aria-label={ui("timer.options")}
               aria-expanded={expanded}
+              aria-controls={optionsId}
               className={`pill grid h-8 w-8 place-items-center transition ${
                 expanded ? "bg-white/15 text-cream" : "text-petal/70 hover:bg-white/10 hover:text-cream"
               }`}
             >
-              {expanded ? <ChevronLeft size={15} /> : <Settings2 size={14} />}
+              <StateIcon active={expanded} off={Settings2} on={ChevronLeft} size={15} />
             </button>
           </div>
 
           {/* options, tucked away by default */}
-          {expanded && (
-            <div className="focus-options glass absolute left-[calc(100%+0.5rem)] top-0 flex w-[13.5rem] flex-col gap-1.5 rounded-2xl px-4 py-3 shadow-soft">
-              <div className="flex justify-center gap-1">
+          <Expandable open={expanded} id={optionsId}>
+            <div className="focus-options mt-3 flex flex-col gap-1.5 border-t border-white/10 pt-3">
+              <div className="flex flex-wrap justify-center gap-1">
                 {[
                   { key: "timer", Icon: Hourglass },
                   { key: "stopwatch", Icon: Timer },
@@ -299,7 +293,7 @@ export default function HudFocusCard({ compact = false, onEdgeDismiss, onExpand 
 
               {!stopwatch && (
                 <>
-                  <div className="flex items-center justify-center gap-1">
+                  <div className="flex flex-wrap items-center justify-center gap-1">
                     {/* Disabled while running, matching the mode toggle above.
                         `setFocus` refuses anyway — this is so the control doesn't
                         LOOK live: a pill that highlights on tap and changes
@@ -320,7 +314,7 @@ export default function HudFocusCard({ compact = false, onEdgeDismiss, onExpand 
                       </button>
                     ))}
                   </div>
-                  <label className="mx-auto flex max-w-48 items-center gap-2 text-[10px] font-semibold uppercase tracking-wide text-petal/50">
+                  <label className="flex w-full min-w-0 items-center gap-2 text-[10px] font-semibold uppercase tracking-wide text-petal/50">
                     {ui("timer.chime")}
                     <input
                       type="range"
@@ -330,9 +324,9 @@ export default function HudFocusCard({ compact = false, onEdgeDismiss, onExpand 
                       value={chimeVolume}
                       onChange={(e) => setChimeVolume(Number(e.target.value))}
                       aria-label={ui("timer.chimeVolume")}
-                      className="min-w-0 flex-1 accent-glow"
+                      className="w-0 min-w-0 flex-1 accent-glow"
                     />
-                    <span className="w-7 text-right normal-case tabular-nums">
+                    <span className="w-7 shrink-0 text-right normal-case tabular-nums">
                       {chimeVolume === 0 ? ui("timer.off") : `${Math.round(chimeVolume * 100)}%`}
                     </span>
                   </label>
@@ -348,7 +342,7 @@ export default function HudFocusCard({ compact = false, onEdgeDismiss, onExpand 
                   </button>
                   {pomodoro.enabled && (
                     <>
-                      <div className="flex items-center justify-center gap-1">
+                      <div className="flex flex-wrap items-center justify-center gap-1">
                         <span className="text-[10px] font-semibold uppercase tracking-wide text-petal/50">
                           {ui("timer.break")}
                         </span>
@@ -366,7 +360,7 @@ export default function HudFocusCard({ compact = false, onEdgeDismiss, onExpand 
                           </button>
                         ))}
                       </div>
-                      <div className="flex items-center justify-center gap-1">
+                      <div className="flex flex-wrap items-center justify-center gap-1">
                         <span className="text-[10px] font-semibold uppercase tracking-wide text-petal/50">
                           {ui("timer.rounds")}
                         </span>
@@ -394,7 +388,7 @@ export default function HudFocusCard({ compact = false, onEdgeDismiss, onExpand 
                 </p>
               )}
             </div>
-          )}
+          </Expandable>
         </div>
 
         {/* Daily goal + streak: chromeless, straight on the backdrop (VC2

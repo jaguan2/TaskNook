@@ -104,8 +104,10 @@ for (const viewport of [
     const options = chime.locator("xpath=../..");
     expectInsideViewport(await options.boundingBox(), viewport);
     if (viewport.width >= 600) {
-      const card = await hud.boundingBox();
-      expect((await options.boundingBox()).x).toBeGreaterThanOrEqual(card.x + card.width);
+      const card = await hud.locator('.focus-card-surface').boundingBox();
+      const bounds = await options.boundingBox();
+      expect(bounds.x).toBeGreaterThanOrEqual(card.x);
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(card.x + card.width);
     }
 
     await hud.getByRole("button", { name: "60m", exact: true }).click();

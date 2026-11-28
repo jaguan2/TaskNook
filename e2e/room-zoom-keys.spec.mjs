@@ -1,3 +1,4 @@
+import { saveDecoration } from './decoration-helpers.mjs';
 import { expect, test } from '@playwright/test';
 import en from '../frontend/src/i18n/locales/en.js';
 
@@ -86,6 +87,7 @@ test('classic zoom leaves preset previews and decoration coordinates intact', as
   const chair = scene.getByRole('button', { name: 'Select Study chair', exact: true });
   await chair.click(); await chair.focus(); await page.keyboard.press('ArrowRight');
   const previousChair = before.placements.find(item => item.item === 'deskchair');
+  await saveDecoration(page, true);
   await expect.poll(async () => (await saved()).placements.find(item => item.id === previousChair.id)?.x).toBe(previousChair.x + 4);
   await page.keyboard.press('Control+0'); expect(await view(scene)).toEqual(original);
   await page.keyboard.press('Escape');

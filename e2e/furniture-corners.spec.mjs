@@ -1,3 +1,4 @@
+import { placeItem, saveDecoration } from './decoration-helpers.mjs';
 import { expect, test } from '@playwright/test';
 test.use({ actionTimeout: 10000 });
 const corners = { back: [0, 0], right: [1, 0], front: [1, 1], left: [0, 1] };
@@ -30,6 +31,7 @@ async function setup(page, request, placements, wide = false) {
   return async id => (await (await request.get('/api/room', { headers })).json()).iso.placements.find(p => p.id === id);
 }
 async function select(page, id) {
+  await placeItem(page);
   await page.locator(`[data-placement-id="${id}"]`).focus(); await page.keyboard.press('Enter');
   await expect(page.locator(`[data-resize-corners="${id}"]`)).toBeVisible();
   await page.getByRole('button', { name: 'Move', exact: true }).click();
@@ -61,12 +63,16 @@ test('every corner resizes at all four facings with a fixed opposite corner and 
     expect(await saved(bed.id)).toMatchObject({ gx: bed.gx, gy: bed.gy, dimensions: bed.dimensions });
     await page.mouse.up();
     const expected = { gx: bed.gx - (x ? 0 : .5), gy: bed.gy - (y ? 0 : .5), dimensions: { w: 1.5, d: 2.5 }, tint: bed.tint };
+    await saveDecoration(page, true);
     await expect.poll(() => saved(bed.id)).toMatchObject(expected);
-    await page.getByRole('button', { name: 'Undo room edit', exact: true }).click();
+    await placeItem(page);    await page.getByRole('button', { name: 'Undo room edit', exact: true }).click();
+    await saveDecoration(page, true);
     await expect.poll(() => saved(bed.id)).toMatchObject({ gx: bed.gx, gy: bed.gy, dimensions: bed.dimensions });
     await page.getByRole('button', { name: 'Redo room edit', exact: true }).click();
+    await saveDecoration(page, true);
     await expect.poll(() => saved(bed.id)).toMatchObject(expected);
-    await page.getByRole('button', { name: 'Undo room edit', exact: true }).click();
+    await placeItem(page);    await page.getByRole('button', { name: 'Undo room edit', exact: true }).click();
+    await saveDecoration(page, true);
     await expect.poll(() => saved(bed.id)).toMatchObject({ gx: bed.gx, gy: bed.gy, dimensions: bed.dimensions });
   }
   await ready(page); await page.screenshot({ path: info.outputPath('corner-handles-four-facings.png') });
@@ -82,10 +88,15 @@ test('anchored drags cancel or stop at clear space and retain their origin after
   const [from, to] = await begin(page, bed.id, 'left', -.5, 0);
   await page.mouse.move(to.x + to.x - from.x, to.y + to.y - from.y, { steps: 8 });
   await expect(page.locator('[data-resize-label="bed"]')).toHaveText('No space');
-  await expect(model(page, bed.id)).toHaveAttribute('data-model-dimensions', '1.5x2');
+  await expect(model(page, bed.id)).toHaveAttribute('data-model-dimensions', '2x2');
   expect(await saved(bed.id)).toMatchObject({ gx: 3, gy: 3, dimensions: bed.dimensions });
   await page.mouse.up();
+  await expect(page.getByRole('button', { name: 'Place item', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: 'Cancel placement', exact: true }).click();
+  await begin(page, bed.id, 'left', -.5, 0); await page.mouse.up();
+  await saveDecoration(page, true);
   await expect.poll(() => saved(bed.id)).toMatchObject({ gx: 2.5, gy: 3, dimensions: { w: 1.5, d: 2 } });
+  await saveDecoration(page);
   await page.reload(); await ready(page);
   await expect(model(page, bed.id)).toHaveAttribute('data-model-dimensions', '1.5x2');
   expect(await saved(bed.id)).toMatchObject({ gx: 2.5, gy: 3 });
@@ -100,11 +111,13 @@ test('all ground furniture families expose keyboard corners and wall mounts reta
   for (const p of pieces) {
     await select(page, p.id); await grip(page, p.id, 'back').focus();
     await page.keyboard.press('ArrowRight');
+    await saveDecoration(page, true);
     await expect.poll(() => saved(p.id)).toMatchObject({ gx: p.gx - .5, gy: p.gy, dimensions: { w: 2.5, d: p.dimensions.d } });
   }
   await page.locator('[data-placement-id="wall"]').focus(); await page.keyboard.press('Enter');
   await expect(page.locator('[data-resize-corner]')).toHaveCount(0);
   await expect(page.locator('[data-resize-item="wall"]')).toBeVisible();
+  await saveDecoration(page);
   await page.reload(); await ready(page);
   for (const p of pieces) expect(await saved(p.id)).toMatchObject({ gx: p.gx - .5, dimensions: { w: 2.5, d: p.dimensions.d } });
 });
@@ -121,9 +134,11 @@ test('corner targets accept native touch drags in narrow windows', async ({ page
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...to, id: 4 }] });
     await expect(model(page, bed.id)).toHaveAttribute('data-model-dimensions', '1.5x2.5');
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await saveDecoration(page, true);
     await expect.poll(() => saved(bed.id)).toMatchObject({ gx: 3, gy: 3, dimensions: { w: 1.5, d: 2.5 } });
     await ready(page); await page.screenshot({ path: info.outputPath(`touch-corners-${width}.png`) });
-    await page.getByRole('button', { name: 'Undo room edit', exact: true }).click();
+    await placeItem(page);    await page.getByRole('button', { name: 'Undo room edit', exact: true }).click();
+    await saveDecoration(page, true);
     await expect.poll(() => saved(bed.id)).toMatchObject({ gx: 3, gy: 3, dimensions: bed.dimensions });
   }
   await cdp.detach();

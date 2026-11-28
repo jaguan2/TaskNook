@@ -19,13 +19,13 @@ tasknook-error.log
 # Single-instance lock (see desktop.py's claim_single_instance).
 tasknook.lock
 
-# PyInstaller (desktop .exe packaging) — build artifacts only;
-# TaskNook.exe at the repo root IS tracked on purpose, so GitHub
-# visitors can download and run it directly.
+# Desktop downloads are published as GitHub Release assets, never source files.
+/TaskNook.exe
+/desktop-update.json
+# PyInstaller build artifacts
 /build/
 *.spec
-# The old exe location, before the build moved to --distpath . — an exe here
-# is a stale duplicate of the tracked root one (~24 MB), never commit it.
+# Old executable output location.
 /dist/
 
 # Node / Vite
