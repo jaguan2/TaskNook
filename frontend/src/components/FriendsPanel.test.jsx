@@ -1,9 +1,25 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import FriendsPanel from "./FriendsPanel";
 
-const mocks = vi.hoisted(() => ({ enterCommonRoom: vi.fn(), openGroupChat: vi.fn(), openChatWith: vi.fn(), addFriend: vi.fn(), removeFriend: vi.fn(), refreshChats: vi.fn(), chatsError: false }));
+const mocks = vi.hoisted(() => ({ enterCommonRoom: vi.fn(), visitFriend: vi.fn(), knockFriend: vi.fn(), openGroupChat: vi.fn(), openChatWith: vi.fn(), addFriend: vi.fn(), removeFriend: vi.fn(), refreshChats: vi.fn(), chatsError: false }));
+// jsdom has no modal API. Only emulate open/close here; the native browser
+// journey verifies top-layer placement, inertness, focus and Escape behavior.
+const dialogMethods = Object.fromEntries(['showModal', 'close'].map(name =>
+  [name, Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)]));
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value() { this.open = true; } },
+    close: { configurable: true, value() { this.open = false; } },
+  });
+});
+afterAll(() => {
+  for (const [name, descriptor] of Object.entries(dialogMethods)) {
+    if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor);
+    else delete HTMLDialogElement.prototype[name];
+  }
+});
 vi.mock("../store", () => {
   const useMockStore = () => ({
     user: { id: 9, username: "you", displayName: "Taylor", avatar: "🌿" },
@@ -27,14 +43,95 @@ beforeEach(() => {
   mocks.chatsError = false;
   mocks.commonRoom = null;
   mocks.commonPresence = undefined;
+  mocks.friendship = {};
   mocks.addFriend.mockResolvedValue({ id: 3, username: "sora" });
   mocks.removeFriend.mockResolvedValue(true);
 });
 afterEach(cleanup);
 
+describe('neighbour profiles', () => {
+  it('uses a card-sized profile control with separate action buttons and personal level progress', () => {
+    mocks.friendship = { luna: 60, kai: 60 };
+    render(<FriendsPanel />);
+    const trigger = screen.getByRole('button', { name: "View Luna's profile" });
+    const card = trigger.closest('[data-friend-card]');
+    expect(card.querySelectorAll('button button')).toHaveLength(0);
+    const meter = within(card).getByRole('progressbar', { name: 'Luna friendship' });
+    expect(meter.getAttribute('data-friendship-level')).toBe('2');
+    expect(within(card).getByText('35 / 55')).toBeTruthy();
+    const kai = screen.getByRole('button', { name: "View Kai's profile" }).closest('[data-friend-card]');
+    expect(within(kai).getByRole('progressbar').getAttribute('data-friendship-level')).toBe('3');
+    fireEvent.click(within(card).getByRole('button', { name: 'Remove friend' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(trigger);
+    const popup = screen.getByRole('dialog');
+    expect(within(popup).getByRole('progressbar').getAttribute('data-friendship-level')).toBe('2');
+    expect(within(popup).getByText('Takes time to open up, then grows closer more quickly.')).toBeTruthy();
+  });
+
+  it('opens profiles in a separate dialog without expanding the row or starting another action', () => {
+    render(<FriendsPanel />);
+    const luna = screen.getByRole('button', { name: "View Luna's profile" });
+    fireEvent.click(luna);
+    expect(luna.getAttribute('aria-expanded')).toBe('true');
+    expect(luna.getAttribute('aria-haspopup')).toBe('dialog');
+    const details = screen.getByRole('dialog', { name: 'About Luna' });
+    expect(details.parentElement).toBe(document.body);
+    expect(details.closest('.group')).toBeNull();
+    expect(details.id).toBe(luna.getAttribute('aria-controls'));
+    expect(within(details).getByText('October 12, 1997')).toBeTruthy();
+    expect(within(details).getByText('she/her')).toBeTruthy();
+    expect(within(details).getByText('September 18, 2023')).toBeTruthy();
+    expect(within(details).getByText('Focus this week')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: "Close Luna's profile" }));
+    fireEvent.click(screen.getByRole('button', { name: "View Kai's profile" }));
+    expect(screen.queryByRole('dialog', { name: 'About Luna' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'About Kai' })).toBeTruthy();
+    expect(mocks.visitFriend).not.toHaveBeenCalled();
+    expect(mocks.openChatWith).not.toHaveBeenCalled();
+    expect(mocks.enterCommonRoom).not.toHaveBeenCalled();
+  });
+
+  it('closes with Escape or Close and returns focus to the profile trigger', () => {
+    render(<FriendsPanel />);
+    const trigger = screen.getByRole('button', { name: "View Luna's profile" });
+    fireEvent.click(trigger);
+    // Escape's native dialog default dispatches cancel; actual key handling and
+    // focus containment are covered in the real-browser profile journey.
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(screen.queryByRole('dialog', { name: 'About Luna' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole('button', { name: "Close Luna's profile" }));
+    expect(screen.queryByRole('dialog', { name: 'About Luna' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
 describe("opening conversations", () => {
+  it("opens on friends and keeps the three destinations mutually exclusive", () => {
+    render(<FriendsPanel />);
+    const friends = screen.getByRole("button", { name: "Friends" });
+    const places = screen.getByRole("button", { name: "Places" });
+    const weekly = screen.getByRole("button", { name: "Weekly" });
+    expect(friends.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByLabelText("Friend username")).toBeTruthy();
+
+    fireEvent.click(places);
+    expect(places.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByLabelText("Friend username")).toBe(null);
+    expect(screen.getByRole("button", { name: /Common Cottage/ })).toBeTruthy();
+
+    fireEvent.click(weekly);
+    expect(weekly.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: /Common Cottage/ })).toBe(null);
+    expect(screen.getByRole("heading", { name: "Weekly study" })).toBeTruthy();
+  });
+
   it("includes the week-to-date study leaderboard", () => {
     render(<FriendsPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Weekly" }));
     expect(screen.getByRole("heading", { name: "Weekly study" })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Weekly study" })).toBeTruthy();
   });
@@ -54,6 +151,7 @@ describe("opening conversations", () => {
 
   it("names everyone in each common place before joining", () => {
     render(<FriendsPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Places" }));
     const cottage = screen.getByRole("button", { name: /Common Cottage/ });
     expect(cottage.textContent).toContain("Here now");
     expect(cottage.textContent).toContain("Kai");
@@ -73,6 +171,7 @@ describe("opening conversations", () => {
   it("includes you in the attendee list after joining", () => {
     mocks.commonRoom = { sceneId: "common-cottage" };
     render(<FriendsPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Places" }));
     const cottage = screen.getByRole("button", { name: /Common Cottage/ });
     expect(cottage.textContent).toContain("You");
     expect(cottage.textContent).toContain("2 open seats");
@@ -89,6 +188,7 @@ describe("opening conversations", () => {
       },
     };
     render(<FriendsPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Places" }));
     const cottage = screen.getByRole("button", { name: /Common Cottage/ });
     expect(cottage.textContent).toContain("Ivy");
     expect(cottage.textContent).toContain("Theo");

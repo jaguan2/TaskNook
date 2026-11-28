@@ -2,6 +2,23 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Keep feedback local: only the small icon slot crossfades through blur. */
+.state-icon { position: relative; display: inline-block; flex-shrink: 0; }
+.state-icon > span { position: absolute; inset: 0; display: grid; place-items: center;
+  transition: opacity 160ms ease, filter 160ms ease, transform 160ms ease; }
+.state-icon-off, .state-icon[data-active="true"] .state-icon-on { opacity: 1; filter: blur(0); transform: scale(1); }
+.state-icon-on, .state-icon[data-active="true"] .state-icon-off { opacity: 0; filter: blur(2px); transform: scale(.85); }
+.ui-expand { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 220ms cubic-bezier(.2,.8,.2,1); }
+.ui-expand[data-open="true"] { grid-template-rows: 1fr; }
+.ui-expand-clip { min-height: 0; overflow: hidden; }
+.ui-expand-content { opacity: 0; transition: opacity 110ms ease; }
+.ui-expand[data-open="true"] .ui-expand-content { opacity: 1; transition-delay: 60ms; }
+@keyframes interface-arrive { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+.ui-stage-heading { animation: interface-arrive 160ms 40ms backwards; }
+.ui-stage-content { animation: interface-arrive 180ms 90ms backwards; }
+:root[data-motion="reduced"] :where(.state-icon > span, .ui-expand, .ui-expand-content, .dock-surface, .dock-disclosure) { transition: none; }
+:root[data-motion="reduced"] .state-icon > span { filter: none; transform: none; }
+
 @keyframes iso-light-breathe {
   0%, 100% { opacity: 0.1; }
   45% { opacity: 0.16; }
@@ -204,19 +221,29 @@ body {
   background-attachment: local, local, scroll, scroll;
 }
 
-/* Chrome drawn straight ON THE BACKDROP rather than inside a glass card — the
-   HUD to-do list. There the plum wash above has nothing to blend into, so it
-   reads as a dark slab laid over the room: a panel nobody asked for, in an app
-   whose north star is chromeless on-scene UI.
-
-   The scroll-fade cue is dropped rather than reproduced. A mask-image version
-   works but fades unconditionally: the wrapper is auto-height under a
-   max-h cap, so with two or three tasks nothing scrolls and the first and last
-   rows are washed out anyway — a permanent cost to hint at an occasional
-   state. The gradients can't simply be recoloured either; any colour is the
-   slab again. */
+/* Scroll areas on a surrounding surface need no extra wash or edge fade.
+   Short lists must keep their first and last rows fully readable. */
 .cozy-scroll--bare {
   background: none;
+}
+
+/* One backdrop layer covers the whole content-sized list, including its
+   fixed heading and quick-add row. The opaque fallback also works without
+   backdrop-filter; supported browsers reveal a little of the softened room. */
+.hud-tasks {
+  max-height: min(72vh, calc(100vh - 7rem));
+  max-height: min(72dvh, calc(100dvh - 7rem));
+  background: rgb(var(--color-plum) / 0.94);
+  border: 1px solid rgb(var(--color-petal) / 0.16);
+  border-radius: 1.25rem;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.22), inset 0 1px rgb(var(--color-petal) / 0.06);
+}
+@supports ((backdrop-filter: blur(16px)) or (-webkit-backdrop-filter: blur(16px))) {
+  .hud-tasks {
+    background: rgb(var(--color-plum) / 0.76);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
 }
 
 /* Frosted glass panel look */
@@ -429,7 +456,7 @@ body {
     transform: translateY(0);
   }
   50% {
-    transform: translateY(1.6px);
+    transform: translateY(var(--type-lift, 1.6px));
   }
 }
 .resident-type {
@@ -448,6 +475,15 @@ body {
   50% {
     transform: translateY(-2.2px);
   }
+}
+/* Only a pet's torso rises; support paws keep their floor baseline. */
+@keyframes pet-step-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-0.65px); }
+}
+.pet-step-bob {
+  animation: pet-step-bob 0.5s ease-in-out infinite;
+  animation-delay: var(--phase, 0s);
 }
 .leg-step-a {
   animation: leg-step 0.5s ease-in-out infinite;
@@ -688,6 +724,17 @@ body {
 }
 .held-dangle {
   animation: held-dangle 2.4s linear infinite;
+}
+
+/* Carried residents keep their knees/feet in one authored pose. A small sway
+   and lift belong to the whole figure; independent limb swings can pull boots
+   and hips apart. Pets retain their own dangling pose above. */
+@keyframes resident-held {
+  0%, 100% { transform: translateY(0) rotate(-1.2deg); }
+  50% { transform: translateY(-0.65px) rotate(1.2deg); }
+}
+.resident-held {
+  animation: resident-held 3.2s ease-in-out infinite;
 }
 
 /* ---- idle gestures: the little things that make someone look ALIVE ----
@@ -1348,6 +1395,7 @@ body {
     .bubble-rise,
     .pond-ripple,
     .resident-type,
+    .pet-step-bob,
     .leg-step-a,
     .leg-step-b,
     .leg-trot-a,
@@ -1359,6 +1407,7 @@ body {
     .walk-arm-a,
     .walk-arm-b,
     .held-dangle,
+    .resident-held,
     .cat-breathe,
     .tail-flick,
     .flame-dance,
@@ -1376,6 +1425,8 @@ body {
     .leaf-spin,
     .window-rain,
     .window-snow,
+    .ui-stage-heading,
+    .ui-stage-content,
     .animate-float,
     .animate-flicker
   ) {

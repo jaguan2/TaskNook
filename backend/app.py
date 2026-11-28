@@ -40,6 +40,7 @@ from routes import (
     create_calendar_blueprint,
     create_chat_blueprint,
     create_room_profile_blueprint,
+    create_room_designs_blueprint,
     create_sessions_blueprint,
     create_social_blueprint,
     create_tasks_blueprint,
@@ -100,6 +101,7 @@ def create_app():
     )
     app.register_blueprint(create_chat_blueprint(require_auth))
     app.register_blueprint(create_room_profile_blueprint(require_auth))
+    app.register_blueprint(create_room_designs_blueprint(require_auth))
     register_frontend(app)
     register_error_handlers(app)
     return app

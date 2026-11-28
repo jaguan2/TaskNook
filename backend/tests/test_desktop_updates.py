@@ -36,7 +36,7 @@ def test_download_requires_consent_and_ignores_remote_url(tmp_path):
         fetch=lambda _: remote, open_url=browser, now=100000)
     assert result == "download-opened"
     confirm.assert_called_once()
-    browser.assert_called_once_with("https://github.com/jaguan2/TaskNook/raw/refs/heads/main/TaskNook.exe")
+    browser.assert_called_once_with("https://github.com/jaguan2/TaskNook/releases/latest/download/TaskNook.exe")
     assert "replace your old TaskNook.exe" in confirm.call_args.args[1]
 
 
@@ -84,6 +84,29 @@ def test_network_manifest_is_size_bounded(monkeypatch):
     with pytest.raises(ValueError, match="too large"):
         updates.fetch_manifest("main")
     response.read.assert_called_once_with(updates.MAX_MANIFEST + 1)
+
+
+@pytest.mark.parametrize("channel, destination", [
+    ("main", "latest/download"), ("dev", "download/desktop-dev"),
+])
+def test_manifest_fetch_uses_the_matching_release_asset(monkeypatch, channel, destination):
+    response = Mock()
+    response.__enter__ = Mock(return_value=response)
+    response.__exit__ = Mock(return_value=False)
+    response.read.return_value = json.dumps({**NEW, "channel": channel}).encode()
+    fetch = Mock(return_value=response)
+    monkeypatch.setattr(updates.urllib.request, "urlopen", fetch)
+    assert updates.fetch_manifest(channel) == {**NEW, "channel": channel}
+    assert fetch.call_args.args[0].full_url == f"https://github.com/jaguan2/TaskNook/releases/{destination}/desktop-update.json"
+    with pytest.raises(ValueError, match="Unknown update channel"):
+        updates.fetch_manifest("../../untrusted")
+
+
+def test_dev_download_does_not_open_the_stable_release(tmp_path):
+    browser = Mock(return_value=True)
+    assert updates.check_once({**CURRENT, "channel": "dev"}, tmp_path / "state.json", Mock(return_value=True),
+        fetch=lambda _: {**NEW, "channel": "dev"}, open_url=browser) == "download-opened"
+    browser.assert_called_once_with("https://github.com/jaguan2/TaskNook/releases/download/desktop-dev/TaskNook.exe")
 
 
 def test_publish_identifies_the_exact_bundled_build_and_artifact(tmp_path):

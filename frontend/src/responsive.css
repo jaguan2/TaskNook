@@ -2,11 +2,24 @@
    narrow, touch-first layout below it. Keeping every fixed surface here makes
    the screen ownership map reviewable as one system. */
 .dock-shell {
+  --dock-top: max(172px, calc(50vh - 228px));
   left: 1.5rem;
-  top: max(172px, calc(50vh - 228px));
-  max-height: calc(100vh - max(172px, calc(50vh - 228px)) - 80px);
+  top: var(--dock-top);
+  max-height: calc(100vh - var(--dock-top) - 80px);
 }
-.dock-surface { max-height: inherit; }
+.dock-surface { max-height: inherit; transition: gap 220ms ease; }
+.dock-surface[data-collapsed="true"] { gap: 0; }
+.dock-disclosure { display: grid; min-height: 0; grid-template-rows: 1fr;
+  transition: grid-template-rows 220ms ease, opacity 160ms ease; }
+.dock-disclosure[data-open="false"] { grid-template-rows: 0fr; opacity: 0; }
+.focus-options { max-height: min(11rem, max(4rem, calc(100dvh - 24rem)));
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+@media (min-width: 600px) {
+  /* The existing timer grows downwards; leave its menu toggle reachable. */
+  .tasknook-shell:has(.focus-hud .ui-expand[data-open="true"]) .dock-shell {
+    --dock-top: min(max(360px, calc(50vh - 228px)), calc(100vh - 180px));
+  }
+}
 .dock-tooltip { transform: translateY(-50%); }
 .focus-hud { left: 1.5rem; top: 1.5rem; }
 .topbar-shell { right: 1.5rem; bottom: 1.5rem; }
@@ -16,6 +29,27 @@
 .room-visitors-chip,
 .profile-chip { left: 1.5rem; bottom: 1.5rem; }
 .room-tint-picker { bottom: 1.5rem; }
+.iso-item-inspector {
+  bottom: 5rem;
+  left: 50%;
+  width: min(20rem, calc(100vw - 1.5rem));
+  max-height: min(65vh, 34rem);
+  overflow-y: auto;
+  transform: translateX(-50%);
+}
+.editor-item-action {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: .25rem; min-height: 2.75rem; border-radius: .6rem; font-size: .65rem;
+  background: rgb(255 255 255 / .05); color: inherit;
+}
+.editor-item-action:hover:not(:disabled), .editor-toolbar-icon:hover:not(:disabled), .editor-size-step:hover:not(:disabled) { background: rgb(255 255 255 / .13); }
+.editor-item-action:disabled, .editor-toolbar-icon:disabled, .editor-size-step:disabled { opacity: .35; cursor: default; }
+.editor-toolbar-icon, .editor-size-step { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .5rem; }
+.editor-size-step { background: rgb(255 255 255 / .08); font-size: 1rem; }
+@media (max-width: 599px) {
+  .iso-item-inspector { bottom: max(8.5rem, calc(env(safe-area-inset-bottom) + 7.75rem)); max-height: calc(100dvh - 10rem); }
+  .decorate-toolbar { max-width: calc(100vw - 1.5rem); }
+}
 .cottage-item-controls { right: 1.5rem; top: 1.5rem; }
 .toast-rail { top: 1.25rem; }
 
@@ -39,10 +73,12 @@
     align-items: center;
     border-radius: 1.25rem;
   }
-  .dock-collapse,
-  .dock-open { height: 2.75rem; width: 2.75rem; }
+  .dock-toggle { height: 2.75rem; width: 2.75rem; }
   .dock-surface[data-collapsed="true"] { width: auto; }
   .dock-collapse-icon { transform: rotate(-90deg); }
+  .dock-disclosure { min-width: 0; flex: 1; grid-template-rows: 1fr; grid-template-columns: 1fr;
+    max-width: 32rem; transition: grid-template-columns 220ms ease, max-width 220ms ease, opacity 160ms ease; }
+  .dock-disclosure[data-open="false"] { grid-template-rows: 1fr; grid-template-columns: 0fr; max-width: 0; }
   .dock-items {
     min-width: 0;
     flex: 1;
@@ -57,14 +93,6 @@
   .focus-hud {
     left: max(0.75rem, env(safe-area-inset-left));
     top: max(0.75rem, env(safe-area-inset-top));
-  }
-  .focus-options {
-    left: 0;
-    top: calc(100% + 1.75rem);
-    /* Leave room for the task title, timer, round pips and goal line. */
-    max-height: calc(100dvh - 13rem - max(0.75rem, env(safe-area-inset-top)) - max(0.75rem, env(safe-area-inset-bottom)));
-    overflow-y: auto;
-    overscroll-behavior: contain;
   }
   .topbar-shell {
     right: max(0.75rem, env(safe-area-inset-right));
@@ -152,10 +180,17 @@
 @media (max-width: 459px) {
   .topbar-clock { display: none; }
   .music-dock { left: max(0.75rem, env(safe-area-inset-left)); }
+  .iso-item-inspector {
+    bottom: max(8.5rem, calc(env(safe-area-inset-bottom) + 7.75rem));
+    max-height: calc(100dvh - 10rem);
+  }
   .room-action-chip,
   .room-visitors-chip {
     bottom: max(8.75rem, calc(env(safe-area-inset-bottom) + 8rem));
   }
+  /* Music stands down in Decorate. Keep this toolbar directly above the dock
+     instead of reserving the finished-room transport row across the canvas. */
+  .decorate-toolbar { bottom: max(5rem, calc(env(safe-area-inset-bottom) + 4.25rem)); }
   .common-room-chat {
     bottom: max(12.5rem, calc(env(safe-area-inset-bottom) + 11.75rem));
   }

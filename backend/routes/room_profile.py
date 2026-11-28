@@ -14,16 +14,25 @@ from request_validation import clean_str as _clean_str
 from request_validation import json_body as _json_body
 
 
-# Cross-language contracts mirrored in frontend/src/lib/isoRoom.js. The room
-# tests compare them so adding an environment, wall mode, coat or temper cannot
-# silently make a frontend preset unsaveable.
+# Cross-language contracts mirrored in the frontend room catalog and pets model.
+# The room tests compare them so adding an environment, wall mode, coat, temper
+# or pet form cannot silently make a frontend placement unsaveable.
 ISO_ENVS = ("room", "cafe", "library", "terrace", "garden", "snow")
 ISO_WALLS = ("full", "low", "none")
+FURNITURE_SIZE_LIMITS = {
+    "bed": (1, 4, 2, 4), "sofa": (1.5, 5, 1, 1.5), "desk": (2, 5, 1, 2),
+    "bookshelf": (1, 5, .5, 1.5), "bookcase": (1, 5, .5, 1.5),
+    "shelf": (1, 5, .5, 1.5), "ladder": (1, 5, .5, 1.5),
+    "plantshelf": (1, 5, .5, 1.5), "wallshelf": (1, 5, .5, 1),
+}
 PET_LOOKS = (
     "ink", "ginger", "greytabby", "tuxedo", "calico", "siamese", "tortie",
     "golden", "shiba", "corgi", "dalmatian", "husky", "cloud", "snow", "cocoa",
 )
 PET_TEMPERS = ("mellow", "curious", "sleepy")
+PET_FORMS = ("natural", "slender", "round")
+PET_GROWTH_MAX_AGE_MS = 31 * 24 * 60 * 60 * 1000
+PET_GROWTH_MAX_STARTED_AT = 8_640_000_000_000_000
 
 PROFILE_MAX_KEYS = 24
 CHARACTER_MAX_KEYS = 40
@@ -46,6 +55,27 @@ def _hex_color(value):
         and value[0] == "#"
         and all(char in "0123456789abcdefABCDEF" for char in value[1:])
     )
+
+
+def _clean_pet_growth(value):
+    """Bound the persisted clock without advancing it or knowing the catalog."""
+    if not isinstance(value, dict) or set(value) != {"ageMs", "startedAt"}:
+        return None
+    age = value["ageMs"]
+    started = value["startedAt"]
+    if not (
+        isinstance(age, int)
+        and not isinstance(age, bool)
+        and 0 <= age <= PET_GROWTH_MAX_AGE_MS
+    ):
+        return None
+    if started is not None and not (
+        isinstance(started, int)
+        and not isinstance(started, bool)
+        and 0 <= started <= PET_GROWTH_MAX_STARTED_AT
+    ):
+        return None
+    return {"ageMs": age, "startedAt": started}
 
 
 def clean_layout(placements, xkey, ykey):
@@ -73,6 +103,44 @@ def clean_layout(placements, xkey, ykey):
             if not _hex_color(tint):
                 return None
             entry["tint"] = tint
+
+        if "dimensions" in placement:
+            dimensions = placement["dimensions"]
+            if item not in FURNITURE_SIZE_LIMITS or not isinstance(dimensions, dict) or set(dimensions) != {"w", "d"}:
+                return None
+            w, d = dimensions["w"], dimensions["d"]
+            if not _finite_number(w) or not _finite_number(d):
+                return None
+            min_w, max_w, min_d, max_d = FURNITURE_SIZE_LIMITS[item]
+            if not (min_w <= w <= max_w and min_d <= d <= max_d and w * 2 % 1 == 0 and d * 2 % 1 == 0):
+                return None
+            entry["dimensions"] = {"w": w, "d": d}
+
+        # Bed materials belong to one placement, alongside its blanket tint.
+        if "colors" in placement:
+            colors = placement["colors"]
+            if item != "bed" or not isinstance(colors, dict):
+                return None
+            if set(colors) - {"frame", "sheets", "pillows"}:
+                return None
+            if any(not _hex_color(color) for color in colors.values()):
+                return None
+            if colors:
+                entry["colors"] = {part: color.lower() for part, color in colors.items()}
+
+        # Shelf contents remain independent of the finish and bed materials.
+        if "decor" in placement:
+            decor = placement["decor"]
+            if item not in {"bookshelf", "bookcase", "shelf", "ladder", "wallshelf", "plantshelf"}:
+                return None
+            if not isinstance(decor, dict) or set(decor) - {"layout", "bookColor"}:
+                return None
+            if "layout" in decor and decor["layout"] not in ("books", "plants", "mixed", "empty"):
+                return None
+            if "bookColor" in decor and not _hex_color(decor["bookColor"]):
+                return None
+            if decor:
+                entry["decor"] = {**decor, **({"bookColor": decor["bookColor"].lower()} if "bookColor" in decor else {})}
 
         rotation = placement.get("rot")
         if rotation is not None:
@@ -102,6 +170,25 @@ def clean_layout(placements, xkey, ykey):
             if look not in PET_LOOKS:
                 return None
             entry["look"] = look
+
+        # Missing fields retain the legacy adult/classic appearance. Provided
+        # fields must be valid, even if the frontend attached them to furniture:
+        # the catalog and growth progression remain frontend knowledge.
+        if "petSize" in placement:
+            size = placement["petSize"]
+            if not _finite_number(size) or not 0.75 <= size <= 1:
+                return None
+            entry["petSize"] = size
+        if "petForm" in placement:
+            form = placement["petForm"]
+            if form not in PET_FORMS:
+                return None
+            entry["petForm"] = form
+        if "growth" in placement:
+            growth = _clean_pet_growth(placement["growth"])
+            if growth is None:
+                return None
+            entry["growth"] = growth
 
         off = placement.get("off")
         if off is not None:

@@ -1,4 +1,4 @@
-"""Package TaskNook for Windows and verify the committed download.
+"""Package TaskNook for Windows and verify the release download.
 
 The data-file and hidden-import lists live here so the local release command
 and CI cannot quietly package different applications.
@@ -13,7 +13,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +36,7 @@ HIDDEN_IMPORTS = (
 
 
 class ArtifactError(RuntimeError):
-    """The committed executable does not represent the checked-out source."""
+    """The packaged executable does not represent the checked-out source."""
 
 
 def package_args() -> list[str]:
@@ -148,50 +147,7 @@ def _comparable_bytes(path: Path, content: bytes) -> bytes:
     return content
 
 
-def changed_paths(root: Path, base: str | None) -> set[str]:
-    if not base or not base.strip("0"):
-        return set()
-    result = subprocess.run(
-        ("git", "diff", "--name-only", f"{base}...HEAD", "--"),
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return {_archive_name(line.strip()) for line in result.stdout.splitlines() if line.strip()}
-
-
-def require_release_pair(paths: set[str]) -> None:
-    runtime_files = {
-        "desktop.py",
-        "desktop_updates.py",
-        "build-exe.bat",
-        "requirements-desktop.txt",
-        "requirements-desktop-build.txt",
-        "scripts/desktop_package.py",
-        "scripts/desktop_update_manifest.py",
-    }
-
-    def reaches_executable(path: str) -> bool:
-        if path in runtime_files:
-            return True
-        if path.startswith("backend/"):
-            return not path.startswith("backend/tests/")
-        if path.startswith("frontend/"):
-            return ".test." not in path and not path.startswith("frontend/art-sheet/")
-        return False
-
-    runtime_changed = any(reaches_executable(path) for path in paths)
-    released = {"TaskNook.exe", "desktop-update.json"}
-    if runtime_changed and not released.issubset(paths):
-        missing = ", ".join(sorted(released - paths))
-        raise ArtifactError(f"runtime files changed without a matching desktop release: {missing}")
-    if paths & released and not released.issubset(paths):
-        missing = ", ".join(sorted(released - paths))
-        raise ArtifactError(f"desktop release files must change together: {missing}")
-
-
-def verify(root: Path = ROOT, reader_cls=None, base: str | None = None) -> dict:
+def verify(root: Path = ROOT, reader_cls=None) -> dict:
     executable = root / "TaskNook.exe"
     if not executable.is_file():
         raise ArtifactError("TaskNook.exe is missing")
@@ -252,7 +208,6 @@ def verify(root: Path = ROOT, reader_cls=None, base: str | None = None) -> dict:
     ]
     if changed:
         raise ArtifactError("bundled files differ from source: " + ", ".join(changed[:5]))
-    require_release_pair(changed_paths(root, base))
     return manifest
 
 
@@ -260,7 +215,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("build", "package", "verify"))
     parser.add_argument("--channel", choices=("main", "dev"), default="main")
-    parser.add_argument("--base", help="Git base SHA for the release-pair scope check")
     args = parser.parse_args()
     if args.action == "build":
         manifest = release(channel=args.channel)
@@ -268,8 +222,8 @@ def main() -> None:
     elif args.action == "package":
         package()
     else:
-        manifest = verify(base=args.base)
-        print(f"committed TaskNook.exe verified: {manifest['build_id']}")
+        manifest = verify()
+        print(f"release TaskNook.exe verified: {manifest['build_id']}")
 
 
 if __name__ == "__main__":

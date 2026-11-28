@@ -46,6 +46,7 @@
 import { writeFileSync, mkdirSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
+import { RESIZABLE_FURNITURE } from '../src/lib/furnitureDimensions.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..");
@@ -138,7 +139,7 @@ const ROOMS = [
   ["05", "corner-cafe", "Corner café", { weather: "off", time: "day" }],
   ["06", "secret-garden", "Secret garden", { weather: "off", time: "day" }],
   ["07", "terrace", "Terrace", { weather: "off", time: "sunset" }],
-  ["08", "study-hall", "Study hall", { weather: "off", time: "day" }],
+  ["08", "study-hall", "Study studio", { weather: "off", time: "day" }],
   ["09", "autumn-yard", "Autumn yard", { weather: "off", time: "sunset" }],
   ["28", "shared-home", "Shared home", { weather: "off", time: "sunset" }],
   ["30", "plant-shop", "Plant shop", { weather: "off", time: "day" }],
@@ -294,21 +295,35 @@ function makePage(cdp) {
     return evaluate(`document.querySelector('[data-common-person="you"]')?.getAttribute('data-seat')`);
   };
 
-  /** Carry the home profile character to a catalog item using the real pointer
-   * path. The item's placement origin is a valid point inside a bed and makes
-   * this exercise the same cursor-anchored landing rule as a hand drag. */
+  /** Carry the home profile character to the centre of its actual landing
+   * highlight. The cursor chooses the footprint centre, not its origin. */
   const dragSelfToItem = async (item) => {
     const from = await screenPoint('[data-item="you"]', "visible");
-    const to = await screenPoint(`[data-item="${item}"]`, "origin");
-    const before = await evaluate(`({
-      cursor: document.querySelector('[data-item="you"]')?.style.cursor || null,
-      from: ${JSON.stringify(from)},
-      to: ${JSON.stringify(to)}
-    })`);
+    const cursor = await evaluate(`document.querySelector('[data-item="you"]')?.style.cursor || null`);
     await send("Input.dispatchMouseEvent", {
       type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1,
     });
     await sleep(150);
+    const to = await evaluate(`(async () => {
+      const node = document.querySelector(${JSON.stringify(`[data-item="${item}"]`)});
+      if (!node) throw new Error('Landing item missing');
+      const origin = new DOMPoint(0, 0).matrixTransform(node.getScreenCTM());
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const glow = [...document.querySelectorAll('polygon.room-breathe[fill="#ffe9b0"][stroke="#ffe9b0"]')].find(polygon => {
+          const point = polygon.points.getItem(0);
+          const screen = new DOMPoint(point.x, point.y).matrixTransform(polygon.getScreenCTM());
+          return Math.hypot(screen.x - origin.x, screen.y - origin.y) < 1;
+        });
+        if (glow) {
+          const box = glow.getBBox();
+          const point = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(glow.getScreenCTM());
+          return { x: point.x, y: point.y };
+        }
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('Landing highlight missing');
+    })()`);
+    const before = { cursor, from, to };
     await send("Input.dispatchMouseEvent", {
       type: "mouseMoved", x: to.x, y: to.y, button: "left", buttons: 1,
     });
@@ -326,6 +341,23 @@ function makePage(cdp) {
   };
 
   const shot = async (file, format = "webp", capture = {}) => {
+    // Standalone and resized room models render on demand. Never publish a loading
+    // fallback merely because a fixed screenshot delay happened to expire.
+    await evaluate(`(async () => {
+      for (let i = 0; i < 200; i++) {
+        const failed = document.querySelector('[data-model-state="error"]');
+        if (failed) throw new Error('Model capture failed: ' + failed.dataset.catalogModel);
+        if (!document.querySelector('[data-model-state="loading"]')) {
+          const urls = [...new Set([...document.querySelectorAll('[data-catalog-model] image')].map(node => node.getAttribute('href')))];
+          await Promise.all(urls.map(async url => { const image = new Image(); image.src = url; await image.decode(); }));
+          await document.fonts.ready;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      throw new Error('Room models did not finish loading for capture');
+    })()`);
     const r = await send("Page.captureScreenshot", {
       ...(format === "webp" ? { format: "webp", quality: 92 } : { format: "png" }),
       ...capture,
@@ -341,10 +373,9 @@ function makePage(cdp) {
 /**
  * Put YOU in the room, sitting where a person would actually sit.
  *
- * The personal presets ship their seats empty on purpose (a stranger at your
- * desk reads wrong), so a preset alone gives an unoccupied room — which is what
- * the shots are meant to show you living in. The profile's "In the room"
- * toggle uses the app's own placement logic and survives preset changes.
+ * Add the saved profile character through the app's own seat selection.
+ * Shared home's flatmate and the café customer keep their authored seats.
+ * The profile's "In the room" toggle survives preset changes.
  */
 async function seatResident(page) {
   // Use the actual toggle: the store chooses a legal free seat and inserts
@@ -534,6 +565,54 @@ async function modelShot(cdp, page, file, presets) {
   return models.length;
 }
 
+async function resizePlacedFurniture(page, cdp, id, w, d) {
+  const points = await page.evaluate(`(async () => {
+    const response = await fetch('/api/room', { headers: { Authorization: 'Bearer ' + localStorage.getItem('tasknook.token') } });
+    const placement = (await response.json()).iso.placements.find(p => p.id === ${JSON.stringify(id)});
+    const old = placement.dimensions || ${JSON.stringify(Object.fromEntries(Object.entries(RESIZABLE_FURNITURE).map(([key, value]) => [key, value.defaults])))}[placement.item];
+    const dx = placement.rot % 2 ? ${d} - old.d : ${w} - old.w;
+    const dy = placement.rot % 2 ? ${w} - old.w : ${d} - old.d;
+    const item = [...document.querySelectorAll('[data-placement-id]')].find(node => node.dataset.placementId === placement.id);
+    item.focus(); item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const circle = document.querySelector('[data-resize-corners] [data-resize-corner="front"] [data-resize-hit]')
+      || document.querySelector('[data-resize-item] circle');
+    if (!circle) throw new Error('Furniture resize handle missing: ' + placement.item);
+    const box = circle.getBBox(), matrix = circle.getScreenCTM();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    return [new DOMPoint(x, y), new DOMPoint(x + (dx - dy) * 24, y + (dx + dy) * 12)]
+      .map(p => { const q = p.matrixTransform(matrix); return { x: q.x, y: q.y }; });
+  })()`);
+  await page.clickText('Size', { exact: true });
+  await page.clickText('Drag resize handle', { exact: true });
+  for (const [type, point, buttons] of [['mousePressed', points[0], 1], ['mouseMoved', points[1], 1], ['mouseReleased', points[1], 0]]) {
+    await cdp.send('Input.dispatchMouseEvent', { type, ...point, button: 'left', buttons, clickCount: 1 });
+  }
+  await page.evaluate(`(async () => {
+    for (let i = 0; i < 60; i++) {
+      const response = await fetch('/api/room', { headers: { Authorization: 'Bearer ' + localStorage.getItem('tasknook.token') } });
+      const item = (await response.json()).iso.placements.find(p => p.id === ${JSON.stringify(id)});
+      if (item?.dimensions?.w === ${w} && item.dimensions.d === ${d}) return;
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    throw new Error('Dragged furniture size was not saved');
+  })()`);
+}
+
+async function showResizeRoom(page, placements, w = 8, d = 8, view = '') {
+  await page.setStorage({ 'tasknook.isoView': view, 'tasknook.isoPreview': '1' });
+  await page.evaluate(`(async () => {
+    const response = await fetch('/api/room', { method: 'PUT', headers: {
+      'Content-Type': 'application/json', Authorization: 'Bearer ' + localStorage.getItem('tasknook.token') },
+      body: JSON.stringify(${JSON.stringify({ placements: [], iso: { version: 2, w, d, placements } })}) });
+    if (!response.ok) throw new Error('Resize showcase seed failed: ' + response.status);
+  })()`);
+  await page.load();
+  await page.clickText('Room', { exact: true });
+  await page.clickText('Decorate the room');
+  await page.closePanels();
+}
+
 async function main() {
   mkdirSync(OUT_DIR, { recursive: true });
   const cdp = await connect();
@@ -576,7 +655,7 @@ async function main() {
     const r = await page.clickText(preset);
     if (r !== "ok") { console.log(`  ${n} ${name}: ${r}`); continue; }
     await sleep(2400);
-    // The communal presets already have people; the personal ones don't.
+    // The owner takes an available seat alongside any authored resident.
     const seated = await seatResident(page);
     await page.load(); // re-read the room so the new placement is drawn
     await page.closePanels();
@@ -745,6 +824,7 @@ async function main() {
     await page.setStorage(ambient({ weather: "off", time: "sunset" }));
     await page.load();
     await page.clickText("Friends", { exact: true });
+    await page.clickText("Places", { exact: true });
     const joined = await page.clickText("Common Cottage");
     if (joined !== "ok") throw new Error("Common Cottage entry: " + joined);
     await sleep(2500);
@@ -785,6 +865,7 @@ async function main() {
       await page.setStorage(ambient({ weather: "off", time: "sunset" }));
       await page.load();
       await page.clickText("Friends", { exact: true });
+      await page.clickText("Places", { exact: true });
       if (await page.clickText("Willow Pond") !== "ok") throw new Error("Willow Pond sunset entry failed");
       await sleep(2500);
       await page.shot(join(OUT_DIR, "43-willow-pond.webp"));
@@ -793,6 +874,7 @@ async function main() {
       await page.setStorage(ambient({ weather: "off", time: "night" }));
       await page.load();
       await page.clickText("Friends", { exact: true });
+      await page.clickText("Places", { exact: true });
       if (await page.clickText("Willow Pond") !== "ok") throw new Error("Willow Pond night entry failed");
       await sleep(2500);
       await page.clickText("Drag and drop to change seats");
@@ -806,6 +888,7 @@ async function main() {
     await page.setStorage(ambient({ weather: "off", time: "night" }));
     await page.load();
     await page.clickText("Friends", { exact: true });
+    await page.clickText("Places", { exact: true });
     if (await page.clickText("Grand Library") !== "ok") throw new Error("Grand Library entry failed");
     await sleep(2500);
     if (want("48")) await page.shot(join(OUT_DIR, "48-grand-library.webp"));
@@ -819,14 +902,14 @@ async function main() {
   if (want("45") || want("46")) {
     // These are daily device markers, not seeded task/session totals. Reset
     // them on the throwaway capture profile for a reproducible first look.
-    await page.evaluate(`localStorage.removeItem('tasknook.challenges')`);
+    await page.evaluate(`localStorage.removeItem('tasknook.challenges'); localStorage.setItem('tasknook.challenges.enabled', '1')`);
     await page.setStorage({ "tasknook.timerMode": "timer" });
     await page.load();
     await page.clickText("Challenges", { exact: true });
     await sleep(1000);
     if (want("45")) {
       await page.shot(join(OUT_DIR, "45-challenges.webp"));
-      console.log("  challenges: varied daily developer prompts");
+      console.log("  challenges: four small daily goals");
     }
     if (want("46")) {
       await page.clickText("My challenges", { exact: true });
@@ -899,7 +982,7 @@ async function main() {
     await page.clickText("Profile", { exact: true });
     await page.evaluate(`(async () => {
       for (let i = 0; i < 40; i++) {
-        const card = document.querySelector('[aria-label="Your level"]');
+        const card = document.querySelector('[aria-label="Your progress"]');
         if (card) { card.querySelector('details').open = true; return; }
         await new Promise(resolve => setTimeout(resolve, 100));
       }
@@ -931,6 +1014,193 @@ async function main() {
     await sleep(1600);
     const bytes = await page.shot(join(OUT_DIR, "56-tucked-in-bed.webp"));
     console.log(`  56-tucked-in-bed.webp  ${Math.round(bytes * 0.75 / 1024)}kB`);
+  }
+
+  // Shelf customization uses the real home item controls and persisted layout.
+  if (want("60")) {
+    await page.setStorage({ ...ambient({ weather: "off", time: "day" }), "tasknook.isoView": "", "tasknook.isoPreview": "1" });
+    await page.load();
+    await page.clickText("Room", { exact: true });
+    await page.clickText("Plant shop");
+    await sleep(1800);
+    await page.clickText("Decorate the room");
+    await page.closePanels();
+    await page.evaluate(`(() => {
+      const shelf = document.querySelector('[data-iso-room-scene] [data-item="plantshelf"][role="button"]');
+      if (!shelf) throw new Error('No customizable plant rack');
+      shelf.focus(); shelf.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    await page.clickText('Colours', { exact: true });
+    await sleep(300);
+    await page.evaluate(`(() => {
+      const select = document.querySelector('[aria-label="Shelf contents"]');
+      select.value = 'mixed'; select.dispatchEvent(new Event('change', { bubbles: true }));
+      document.querySelector('[aria-label="Book colour #598fa4"]').click();
+    })()`);
+    await page.shot(join(OUT_DIR, "60-shelf-customization.webp"));
+    console.log("  60-shelf-customization.webp");
+  }
+
+  // One placed bed, four independent materials, edited through the real UI.
+  if (want("61")) {
+    await page.setStorage({ ...ambient({ weather: "off", time: "day" }), "tasknook.isoView": "", "tasknook.isoPreview": "1" });
+    await setCharacter(page, "casual");
+    await page.load();
+    await page.clickText("Room", { exact: true });
+    await page.clickText("Loft");
+    await sleep(1800);
+    await page.clickText("Decorate the room");
+    await page.closePanels();
+    await page.evaluate(`(() => {
+      const bed = document.querySelector('[data-iso-room-scene] [data-item="bed"][role="button"]');
+      if (!bed) throw new Error('No customizable bed');
+      bed.focus(); bed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    await page.clickText('Colours', { exact: true });
+    for (const [part, label, color] of [
+      ["main", "Blanket", "#506b9c"], ["frame", "Frame", "#885533"],
+      ["sheets", "Sheets", "#d8b8a8"], ["pillows", "Pillows", "#d891a9"],
+    ]) {
+      await page.evaluate(`(() => {
+        const select = document.querySelector('[aria-label="Furniture part"]');
+        if (!select) throw new Error('Furniture part selector missing');
+        select.value = ${JSON.stringify(part)};
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await sleep(150);
+      await page.evaluate(`(() => {
+        const input = document.querySelector('[aria-label="${label} colour hex"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(color)});
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await sleep(200);
+    }
+    await sleep(1200);
+    await page.evaluate(`(async () => {
+      const response = await fetch('/api/room', { headers: { Authorization: 'Bearer ' + localStorage.getItem('tasknook.token') } });
+      const bed = (await response.json()).iso.placements.find(p => p.item === 'bed');
+      if (bed?.tint !== '#506b9c' || bed.colors?.frame !== '#885533' || bed.colors?.sheets !== '#d8b8a8' || bed.colors?.pillows !== '#d891a9') {
+        throw new Error('Bed material colours were not saved by the controls');
+      }
+    })()`);
+    await page.shot(join(OUT_DIR, "61-furniture-colors.webp"));
+    console.log("  61-furniture-colors.webp");
+  }
+
+  // A dedicated throwaway room keeps the before/after size demonstration
+  // reproducible without changing the shipped presets or a user's layout.
+  if (want("62")) {
+    await page.setStorage({ ...ambient({ weather: "off", time: "day" }), "tasknook.isoView": "", "tasknook.isoPreview": "1" });
+    await setCharacter(page, "casual");
+    await page.evaluate(`(async () => {
+      const response = await fetch('/api/room', { method: 'PUT', headers: {
+        'Content-Type': 'application/json', Authorization: 'Bearer ' + localStorage.getItem('tasknook.token') },
+        body: JSON.stringify({ placements: [], iso: { version: 2, w: 8, d: 7, placements: [
+          { id: 'resize-bed', item: 'bed', gx: 2, gy: 1, dimensions: { w: 1, d: 2 },
+            tint: '#506b9c', colors: { frame: '#885533', sheets: '#d8b8a8', pillows: '#d891a9' } },
+          { id: 'sleeper', item: 'resident', gx: 2, gy: 1.5 },
+          { id: 'side', item: 'nightstand', gx: .5, gy: 1 },
+          { id: 'plant', item: 'monstera', gx: 6, gy: 1 },
+        ] } }) });
+      if (!response.ok) throw new Error('Resize showcase seed failed: ' + response.status);
+    })()`);
+    await page.load();
+    await page.clickText("Room", { exact: true });
+    await page.clickText("Decorate the room");
+    await page.closePanels();
+    await page.evaluate(`(() => {
+      const bed = document.querySelector('[data-placement-id="resize-bed"]');
+      bed.focus(); bed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    await page.clickText('Size', { exact: true });
+    await sleep(300);
+    await page.shot(join(OUT_DIR, "62-bed-resize-before.webp"));
+    const points = await page.evaluate(`(() => {
+      const circle = document.querySelector('[data-resize-corners="resize-bed"] [data-resize-corner="front"] [data-resize-hit]');
+      if (!circle) throw new Error('Bed resize handle missing');
+      const box = circle.getBBox(), matrix = circle.getScreenCTM();
+      return [new DOMPoint(box.x + box.width / 2, box.y + box.height / 2),
+        new DOMPoint(box.x + box.width / 2 + 24, box.y + box.height / 2 + 12)]
+        .map(p => { const q = p.matrixTransform(matrix); return { x: q.x, y: q.y }; });
+    })()`);
+    await page.clickText('Drag resize handle', { exact: true });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...points[0], button: 'left', buttons: 1, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points[1], button: 'left', buttons: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...points[1], button: 'left', buttons: 0, clickCount: 1 });
+    await page.evaluate(`(async () => {
+      for (let i = 0; i < 60; i++) {
+        const response = await fetch('/api/room', { headers: { Authorization: 'Bearer ' + localStorage.getItem('tasknook.token') } });
+        const bed = (await response.json()).iso.placements.find(p => p.id === 'resize-bed');
+        if (bed?.dimensions?.w === 2 && bed.dimensions.d === 2) return;
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      throw new Error('Dragged bed size was not saved');
+    })()`);
+    await page.evaluate(`(() => {
+      const bed = document.querySelector('[data-placement-id="resize-bed"]');
+      bed.focus(); bed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    await page.clickText('Size', { exact: true });
+    await page.shot(join(OUT_DIR, "62-bed-resize-after.webp"));
+    console.log("  62-bed-resize-before.webp / 62-bed-resize-after.webp");
+  }
+
+  for (const n of ['63', '64', '65']) {
+    if (!want(n)) continue;
+    await page.setStorage(ambient({ weather: 'off', time: 'day' }));
+    if (n === '63') {
+      await showResizeRoom(page, [
+        { id: 'sofa', item: 'sofa', gx: 1, gy: 1, tint: '#7799aa' },
+        { id: 'sitter', item: 'resident', gx: 1.5, gy: 1 },
+        { id: 'comparison', item: 'sofa', gx: 1, gy: 5, tint: '#7799aa' },
+      ]);
+      await resizePlacedFurniture(page, cdp, 'sofa', 3.5, 1);
+      await page.shot(join(OUT_DIR, '63-sofa-resize.webp'));
+    } else if (n === '64') {
+      await showResizeRoom(page, [
+        { id: 'desk', item: 'desk', gx: 1, gy: 1, tint: '#9d8971' },
+        { id: 'computer', item: 'computer', gx: 1.5, gy: 1 },
+        { id: 'mug', item: 'mug', gx: 2.5, gy: 1.5, tint: '#9977aa' },
+        { id: 'chair', item: 'deskchair', gx: 1.5, gy: 2.5, rot: 2 },
+        { id: 'sitter', item: 'resident', gx: 1.5, gy: 2.5 },
+      ]);
+      await resizePlacedFurniture(page, cdp, 'desk', 4, 1.5);
+      await page.shot(join(OUT_DIR, '64-desk-resize.webp'));
+    } else {
+      const shelves = [['bookshelf', 1, 2, 0], ['bookcase', 6, 2, 1], ['shelf', 11, 2, 0],
+        ['ladder', 1, 6, 0], ['plantshelf', 6, 6, 0], ['wallshelf', 1, 0, 0]];
+      await showResizeRoom(page, shelves.map(([item, gx, gy, rot]) => ({ id: item, item, gx, gy, rot,
+        tint: '#82917b', decor: { layout: 'mixed', bookColor: '#8975af' } })), 16, 14,
+      JSON.stringify({ x: -180, y: -80, w: 1000, h: 650 }));
+      for (const [item] of shelves) await resizePlacedFurniture(page, cdp, item, 3.5, 1);
+      await page.shot(join(OUT_DIR, '65-shelf-resize.webp'));
+    }
+    console.log(`  ${n}: resized furniture`);
+  }
+
+  // Selected-piece controls are captured through the same inspector a player
+  // uses. The room fixture is disposable; source presets remain unchanged.
+  if (want('66')) {
+    await page.setStorage(ambient({ weather: 'off', time: 'day' }));
+    await showResizeRoom(page, [
+      { id: 'editor-sofa', item: 'sofa', gx: 1, gy: 1, tint: '#7799aa', dimensions: { w: 3, d: 1 } },
+      { id: 'editor-bed', item: 'bed', gx: 1, gy: 5, dimensions: { w: 2, d: 2 },
+        tint: '#8baba0', colors: { frame: '#946b50', sheets: '#d8b8a8', pillows: '#d891a9' } },
+      { id: 'editor-shelf', item: 'bookcase', gx: 5, gy: 1, decor: { layout: 'mixed' } },
+      { id: 'editor-plant', item: 'monstera', gx: 6, gy: 5 },
+    ]);
+    await page.evaluate(`(() => {
+      const bed = document.querySelector('[data-placement-id="editor-bed"]');
+      bed.focus(); bed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`);
+    await page.clickText('Colours', { exact: true });
+    await page.evaluate(`(() => {
+      const part = document.querySelector('select[aria-label="Furniture part"]');
+      if (!part) throw new Error('Furniture material selector missing');
+      part.value = 'pillows'; part.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await page.shot(join(OUT_DIR, '66-decorate-controls.webp'));
+    console.log('  66-decorate-controls.webp');
   }
 
   if (cdp.errors.length) throw new Error("page errors: " + cdp.errors.slice(0, 5).join(" | "));

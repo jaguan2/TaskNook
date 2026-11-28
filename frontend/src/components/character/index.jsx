@@ -32,7 +32,6 @@ import {
   SideHeadSkin,
   SideLeg,
   StandingLeg,
-  hangLimb,
   pantsFormOf,
 } from "./body";
 import { SeatedLeg, SeatedSkirt } from "./seated";
@@ -65,10 +64,14 @@ export { GLASSES_REGISTRY } from "./glasses";
 export function Resident({
   seated = false,
   lying = false,
+  lyingReversed = false,
+  lyingRise = 0,
+  lyingLift = 0,
   seatH = 0,
   // A rug can override this to the cross-legged floor pose. Otherwise the
   // character's saved sitting style supplies their chair personality.
   seatPose = null,
+  workTarget = null,
   // What the timer is doing: "focus" | "break" | null. One string rather than a
   // pair of booleans, because the states are mutually exclusive and two flags
   // can be set at once; it also still changes rarely, which is what the memo'd
@@ -89,6 +92,12 @@ export function Resident({
   held = false,
   character,
 }) {
+  if (held) {
+    seated = false;
+    lying = false;
+    moving = false;
+    activity = null;
+  }
   const c = project(0.4, 0.4);
   // Per-instance id for the torso clip the print pattern needs — SVG ids are
   // document-global and a room holds many residents.
@@ -131,20 +140,26 @@ export function Resident({
   // naturally. Reusing the standing figure preserves their actual hair,
   // clothes and proportions without maintaining another anatomy system.
   if (lying) {
+    const angle = 90 - SKEW + (lyingReversed ? 180 : 0);
+    const radians = angle * Math.PI / 180;
+    const cosine = Math.cos(radians) * .78, sine = Math.sin(radians) * .78;
+    const feet = lyingReversed ? { x: 16, y: -8 } : { x: -16, y: 8 };
+    // Reclined supports raise the head in screen Y independently of compass
+    // direction. Rotating that elevation with the body would put the head
+    // beneath the chair in a reverse view. Keep feet fixed and lift along the
+    // figure's length, using its actual body metrics for every custom build.
+    const incline = lyingRise / Math.max(1, Math.abs(standHeadY));
+    const transform = lyingRise
+      ? `translate(${feet.x}, ${feet.y - lyingLift}) matrix(${cosine} ${sine} ${-sine} ${cosine + incline} 0 0)`
+      : `translate(${feet.x}, ${feet.y - lyingLift}) rotate(${angle}) scale(0.78)`;
     return (
-      <g data-resident-pose="lying" transform={`translate(${c.x}, ${c.y})`}>
-        {/* The bed's long grid axis projects down-left at SKEW degrees. A
-            standing figure grows upward from its feet, so rotating it by
-            90-SKEW points its head toward the pillows. The small down-left
-            offset puts the feet toward the footboard; scale keeps every body
-            slider and hat inside the mattress. Cancel the nested Resident's
-            own standard floor anchor before applying the bed transform. */}
-        <g transform={`translate(-16, 8) rotate(${90 - SKEW}) scale(0.78)`}>
+      <g data-resident-pose="lying" data-lying-rise={lyingRise} data-lying-reversed={lyingReversed ? "true" : "false"} transform={`translate(${c.x}, ${c.y})`}>
+        <g transform={transform}>
           {/* Animation gets a separate wrapper: CSS transform animations
               override an SVG transform attribute when both occupy one node,
               which would silently stand the sleeper back up. */}
           <g
-            className="body-breathe"
+            className={held ? undefined : "body-breathe"}
             style={{ transformBox: "fill-box", transformOrigin: "center" }}
           >
             <g transform={`translate(${-c.x}, ${-c.y})`}>
@@ -223,7 +238,7 @@ export function Resident({
   // wig. LENGTH survives — drapes, plaits and tails keep falling from under
   // the rim, which is what makes the hat read as worn over a hairstyle.
   const hatted = ch.hat && ch.hat !== "none" && hatOf(ch.hat).coversHair !== false;
-  const typing = activity === "focus" && seated;
+  const typing = activity === "focus" && seated && workTarget?.reachable !== false;
   // A break used to be indistinguishable from idle in the room: the phase
   // reached the app and stopped at the thought bubble. Now they put the keyboard
   // down, pick up a mug and stretch — the one moment the room should notice.
@@ -242,21 +257,17 @@ export function Resident({
     const sWa = Math.max(4.4, wa * 0.62);
     const sHem = Math.max(4.6, hem * 0.62);
     return (
-      <g transform={`translate(${c.x}, ${c.y})`}>
+      <g data-resident-pose={held ? "held" : undefined} transform={`translate(${c.x}, ${c.y})`}>
         <VolumeDefs id={clipId} />
         <g
-          className={held ? "held-dangle" : undefined}
+          className={held ? "resident-held" : undefined}
           style={held ? { transformBox: "fill-box", transformOrigin: "center top" } : undefined}
         >
           <g className={moving ? "leg-stride-a" : undefined}>
-            <g style={hangLimb(held, -5)}>
-              <SideLeg far legW={legW} legH={legH} trouser={trouser} pants={pants} skin={skin} shoes={ch.shoes} shoeColor={ch.shoeColor} />
-            </g>
+            <SideLeg held={held} far legW={legW} legH={legH} trouser={trouser} pants={pants} skin={skin} shoes={ch.shoes} shoeColor={ch.shoeColor} />
           </g>
           <g className={moving ? "leg-stride-b" : undefined}>
-            <g style={hangLimb(held, 6)}>
-              <SideLeg legW={legW} legH={legH} trouser={trouser} pants={pants} skin={skin} shoes={ch.shoes} shoeColor={ch.shoeColor} />
-            </g>
+            <SideLeg held={held} legW={legW} legH={legH} trouser={trouser} pants={pants} skin={skin} shoes={ch.shoes} shoeColor={ch.shoeColor} />
           </g>
           <g className={moving ? "walk-bob" : undefined}>
             <g className={moving ? "walk-roll" : undefined}>
@@ -293,7 +304,7 @@ export function Resident({
                 </g>
               )}
               <g
-                className="body-breathe"
+                className={held ? undefined : "body-breathe"}
                 style={{ transformBox: "fill-box", transformOrigin: "center bottom" }}
               >
                 {(() => {
@@ -330,7 +341,7 @@ export function Resident({
                     Q ${sSh + 0.4} ${top + 0.5} ${sSh - 3.5} ${top} Z`;
                   return (
                     <>
-                      <path d={body} style={outfit} />
+                      <path data-character-torso d={body} style={outfit} />
                       {/* Wrap-around prints show side-on too — same shapes,
                           clipped to the narrow torso. */}
                       {ch.print && ch.print !== "none" && (
@@ -416,7 +427,7 @@ export function Resident({
                     same wrappers, so the shadow swings with the arm): without
                     one the sleeve read as a stripe painted down the body. */}
                 <g className={moving ? "walk-arm-a" : undefined}>
-                  <g style={hangLimb(held, 8)}>
+                  <g transform={held ? `rotate(3 1.7 ${torsoY + 4.4})` : undefined}>
                     <path
                       d={`M 0.8 ${torsoY + 5.2} L 3.2 ${torsoY + 12.6} L 2.2 ${torsoY + 18}`}
                       stroke="#000"
@@ -463,8 +474,8 @@ export function Resident({
                     along); an attribute transform can't share
                     the animated gesture elements, hence its own <g>. */}
                 <g transform={`translate(-0.2 ${headY * (1 - HEAD_SCALE)}) scale(${HEAD_SCALE})`}>
-                <g className="gesture-yawn">
-                  <g className="gesture-look">
+                <g className={held ? undefined : "gesture-yawn"}>
+                  <g className={held ? undefined : "gesture-look"}>
                     <SideHeadSkin headY={headY} skin={skin} />
                     {/* the EAR — a profile skull without one reads as an egg
                         (VC2 reference pass). Mid-skull, slightly aft of
@@ -500,14 +511,14 @@ export function Resident({
     );
   }
   return (
-    <g transform={`translate(${c.x}, ${c.y})`}>
+    <g data-resident-pose={held ? "held" : undefined} transform={`translate(${c.x}, ${c.y})`}>
       <VolumeDefs id={clipId} />
       {/* Held: ONE wrapper for the whole body, pivoting at the top of the head
           (`center top` of the fill-box — the scruff your fingers have hold of).
           It can't share the element with the translate above, per the
           attribute-vs-animation rule, so it's its own <g>. */}
       <g
-        className={held ? "held-dangle" : undefined}
+        className={held ? "resident-held" : undefined}
         style={held ? { transformBox: "fill-box", transformOrigin: "center top" } : undefined}
       >
       {seated ? (
@@ -528,19 +539,12 @@ export function Resident({
               While moving they SCISSOR from the hip — a stiff clay-toy stride,
               swing fore-and-aft, not the old vertical piston that hopped each
               trouser leg straight up and read as pedalling in place. */}
-          {/* Held, the legs hang: a few degrees apart from the hip, dead
-              still. Feet that stay parallel and level read as standing on
-              something, which is the one thing they must not read as when
-              there's no floor under them. */}
+          {/* Carry knees and ankles stay joined without separate limb clocks. */}
           <g className={moving ? "leg-stride-a" : undefined}>
-            <g style={hangLimb(held, -5)}>
-              <StandingLeg side={-1} legW={legW} legH={legH} trouser={trouser} pants={pants} skin={skin} shoes={ch.shoes} shoeColor={ch.shoeColor} />
-            </g>
+            <StandingLeg held={held} side={-1} legW={legW} legH={legH} trouser={trouser} pants={pants} skin={skin} shoes={ch.shoes} shoeColor={ch.shoeColor} />
           </g>
           <g className={moving ? "leg-stride-b" : undefined}>
-            <g style={hangLimb(held, 6)}>
-              <StandingLeg side={1} legW={legW} legH={legH} trouser={trouser} pants={pants} skin={skin} shoes={ch.shoes} shoeColor={ch.shoeColor} />
-            </g>
+            <StandingLeg held={held} side={1} legW={legW} legH={legH} trouser={trouser} pants={pants} skin={skin} shoes={ch.shoes} shoeColor={ch.shoeColor} />
           </g>
         </>
       )}
@@ -603,7 +607,7 @@ export function Resident({
             ))}
         </g>
       )}
-      <g className="body-breathe" style={{ transformBox: "fill-box", transformOrigin: "center bottom" }}>
+      <g className={held ? undefined : "body-breathe"} style={{ transformBox: "fill-box", transformOrigin: "center bottom" }}>
         {/* The torso TAPERS: shoulders proud, waist drawn in. As a plain rect
             it was the same width top to bottom, which is what made the body
             read as a pill with a head on it rather than a person. */}
@@ -618,7 +622,7 @@ export function Resident({
           });
           return (
             <>
-              <path d={body} style={outfit} />
+              <path data-character-torso d={body} style={outfit} />
               {/* The PRINT: pattern shapes in the inner colour, clipped to
                   the torso so they can never spill past the silhouette. Under
                   the garment layer — an outer shell covers its print exactly
@@ -780,16 +784,20 @@ export function Resident({
               an arm reaching overhead while the legs scissor reads as a glitch,
               and both animations would be fighting the swing below. */}
           <g className={typing || moving || held || lap ? undefined : "gesture-stretch"}>
-            <g className={typing ? "resident-type" : undefined}>
+            <g className={typing ? "resident-type" : undefined}
+              style={typing && workTarget ? { "--type-lift": "0.45px" } : undefined}>
               {/* The FAR arm carries leg B's clock, so it opposes the far leg
                   (which is A) — contralateral swing, the thing that separates
                   walking from being wheeled along. */}
               <g className={moving ? "walk-arm-b" : undefined}>
-                <g style={hangLimb(held, -7)}>
+                <g transform={held ? `rotate(-3 ${-(sh - 0.5)} ${torsoY + 4.4})` : undefined}>
                 {/* Two segments and an elbow — see Arm. A short sleeve stops
                     AT the joint and the forearm shows as skin. */}
                 <Arm
                   side={-1}
+                  reach={typing ? workTarget?.hands[0] : null}
+                  handDirection={workTarget?.direction}
+                  torsoH={torsoH}
                   lap={lap}
                   sh={sh}
                   armW={armW}
@@ -810,9 +818,12 @@ export function Resident({
                   upside down. */}
               <g className={moving ? "walk-arm-a" : undefined}>
               <g className={typing || resting || moving || held || lap ? undefined : "gesture-rub"}>
-              <g style={hangLimb(held, 8)}>
+              <g transform={held ? `rotate(3 ${sh - 0.5} ${torsoY + 4.4})` : undefined}>
                 <Arm
                   side={1}
+                  reach={typing ? workTarget?.hands[1] : null}
+                  handDirection={workTarget?.direction}
+                  torsoH={torsoH}
                   lap={lap}
                   sh={sh}
                   armW={armW}
@@ -881,14 +892,14 @@ export function Resident({
             along. Its own wrapper: an attribute transform may never share
             the gesture elements' animations. */}
         <g transform={`translate(0 ${headY * (1 - HEAD_SCALE)}) scale(${HEAD_SCALE})`}>
-        <g className="gesture-yawn">
+        <g className={held ? undefined : "gesture-yawn"}>
           {/* Both halves of the rub take the same gate, `moving` included: the
               arm half stands down mid-stride, and a head leaning into a hand
               that isn't raised is worse than no gesture at all. The yawn and
               the glance above are head-only and keep playing — yawning on the
               way across the room is fine. */}
           <g className={typing || resting || moving || held || lap ? undefined : "gesture-rub-head"}>
-            <g className="gesture-look">
+            <g className={held ? undefined : "gesture-look"}>
               {/* Inside the gesture wrappers on purpose: hair turns with the
                   head. Behind the face is what matters, not behind the body.
                   Turned away, the face side of the skull IS the back of the
@@ -927,7 +938,7 @@ export function Resident({
                   rather than a character left permanently gaping. */}
               {!back && (
                 <ellipse
-                  className="gesture-yawn-mouth"
+                  className={held ? undefined : "gesture-yawn-mouth"}
                   cx="0"
                   cy={headY + 5.1}
                   rx="1.9"

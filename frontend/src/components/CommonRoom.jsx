@@ -1,16 +1,21 @@
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { COMMON_PLACES, resolveCommonProps } from "../lib/commonRooms";
+import { COMMON_PLACES, commonPropModelOptions, resolveCommonProps } from "../lib/commonRooms";
 import { floorPatch, isoBox, project, wallRect, WALL_H } from "../lib/iso";
 import { footOf, isoDepth, ISO_ITEMS } from "../lib/isoRoom";
-import { npcActivity } from "../lib/visiting";
+import { npcActivity, npcDailyStats } from "../lib/visiting";
 import { levelFor } from "../lib/friendship";
 import { ambienceVars } from "../lib/motion";
 import { ISO_SPRITES } from "./IsoItems";
+import IsoCatalogModel from './IsoCatalogModel';
 import FloorSurface from "./IsoFloorSurface";
 import CommonGardenScene from "./CommonGardenScene";
 import CommonLibraryScene from "./CommonLibraryScene";
+import WallSection from "./WallSection";
 import PersonaNameTag from "./PersonaNameTag";
 import IsoContactShadow from "./IsoContactShadow";
+import FriendProfile from "./FriendProfile";
+import { useI18n } from "../i18n/I18nProvider";
+import { useRoomZoom } from "../hooks/useRoomZoom";
 import { CottageFloorShade, CottageLightDefs, CottageTableLight, CottageWallLight } from "./CommonCottageLighting";
 
 function Surface({ surface, clipId }) {
@@ -36,57 +41,82 @@ function Prop({ p, scene, uid, lamp, lampGlow }) {
   return <g data-common-prop={p.id} transform={`translate(${at.x},${at.y - z - (p._rest || 0)})`}
     style={{ ...(p.tint && { "--tint": p.tint }), ...ambienceVars(p.gx, p.gy) }}>
     {scene.kind === "cottage" && !item.wall && (item.layer || 0) >= 0 && !p._rest &&
-      <IsoContactShadow foot={footOf(p.item, p.rot)} height={item.hitH} paint={`${uid}-contact`} />}
+      <IsoContactShadow foot={footOf(p)} height={item.hitH} paint={`${uid}-contact`} />}
+    <IsoCatalogModel {...commonPropModelOptions(p)}>
     <g transform={p.rot % 2 === 1 ? "scale(-1,1)" : undefined}>
       <Sprite rot={(p.rot || 0) % 2} back={p.rot >= 2} />
     </g>
+    </IsoCatalogModel>
     {lamp && <CottageTableLight p={p} lamp={lamp} uid={uid} strength={lampGlow} />}
   </g>;
 }
 
-function SeatedPerson({ seat, scene, person, character, activity, now, guest, guestRef, onGrab, onChoose }) {
+function SeatedPerson({ seat, scene, person, character, activity, now, guest, guestRef, onGrab, onChoose, onInspect, profileLabel }) {
   const Resident = ISO_SPRITES.resident;
   const at = project(seat.gx, seat.gy);
   const z = scene.surfaces[seat.level].z;
   return <g ref={guest ? guestRef : undefined} data-common-person={guest ? "you" : person.username} data-seat={seat.id}
     transform={`translate(${at.x},${at.y - z})`}
-    role={guest ? "button" : undefined} tabIndex={guest ? 0 : undefined}
-    aria-label={guest ? "Move your character. Drag to an open seat or press Enter to choose." : undefined}
-    pointerEvents={guest ? "all" : undefined}
+    role={guest || onInspect ? "button" : undefined} tabIndex={guest || onInspect ? 0 : undefined}
+    aria-label={guest ? "Move your character. Drag to an open seat or press Enter to choose." : profileLabel}
+    aria-haspopup={!guest && onInspect ? "dialog" : undefined}
+    pointerEvents={guest || onInspect ? "all" : "none"}
     onPointerDown={guest ? onGrab : undefined}
-    onKeyDown={guest ? (e) => {
+    onClick={!guest && onInspect ? (event) => onInspect(person, event.currentTarget) : undefined}
+    onKeyDown={guest || onInspect ? (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
       e.preventDefault();
-      onChoose();
+      e.stopPropagation();
+      if (guest) onChoose();
+      else onInspect(person, e.currentTarget);
     } : undefined}
-    className={guest ? "cursor-grab active:cursor-grabbing" : undefined}
+    className={guest ? "cursor-grab active:cursor-grabbing" : onInspect ? "cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-glow" : undefined}
     style={{ ...ambienceVars(seat.gx, seat.gy), ...(guest && { touchAction: "none" }) }}>
+    {!guest && onInspect && <rect x="-15" y={-seat.height - 47} width="30" height={seat.height + 59} fill="transparent" />}
     <ellipse cx="0" cy="10" rx="9" ry="2.5" fill="#302433" opacity=".18" />
     <g transform={`translate(0,${-seat.height})`}>
-      <Resident seated seatH={seat.height} character={guest ? character : person.character}
-        facing={seat.facing || "front"} activity={guest ? activity : npcActivity(person.username, now).state} />
+      <g transform={seat.rot % 2 ? "scale(-1,1)" : undefined}>
+        <Resident seated seatH={seat.height} character={guest ? character : person.character}
+          facing={seat.facing || "front"} mirrored={seat.rot % 2 === 1} activity={guest ? activity : npcActivity(person.username, now).state} />
+      </g>
     </g>
   </g>;
 }
 
-function SeatedName({ seat, scene, person, guest, friendship }) {
+function SeatedName({ seat, scene, person, guest, friendship, onInspect, profileLabel }) {
   const at = project(seat.gx, seat.gy);
   const z = scene.surfaces[seat.level].z;
-  const bond = guest ? null : levelFor(friendship?.[person.username] || 0);
-  return <PersonaNameTag data-common-name={guest ? "you" : person.username}
-    x={at.x} y={at.y - z - seat.height - 27}
+  const bond = guest ? null : levelFor(friendship?.[person.username] || 0, person.username);
+  const x = at.x, y = at.y - z - seat.height - 27;
+  const labelWidth = Math.max(30, (person?.label.length || 0) * 6 + 24);
+  return <g data-common-profile-name={!guest ? person.username : undefined}
+    role={!guest && onInspect ? "button" : undefined} tabIndex={!guest && onInspect ? -1 : undefined}
+    aria-label={!guest ? profileLabel : undefined} aria-haspopup={!guest && onInspect ? "dialog" : undefined}
+    pointerEvents={!guest && onInspect ? "all" : "none"}
+    className={!guest && onInspect ? "cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-glow" : undefined}
+    onClick={!guest && onInspect ? event => onInspect(person, event.currentTarget) : undefined}
+    onKeyDown={!guest && onInspect ? event => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault(); event.stopPropagation(); onInspect(person, event.currentTarget);
+    } : undefined}>
+    {!guest && onInspect && <rect x={x - labelWidth / 2} y={y - 14} width={labelWidth} height="20" rx="4" fill="transparent" />}
+    <PersonaNameTag data-common-name={guest ? "you" : person.username}
+    x={x} y={y}
     heartProgress={bond?.frac} heartId={guest ? null : person.username}
     heartLabel={bond ? `${person.label}: ${bond.label}` : undefined}>
     {guest ? "You" : person.label}
-  </PersonaNameTag>;
+    </PersonaNameTag>
+  </g>;
 }
 
-/** An authored split-level scene. Only seat selection is interactive; neither
- * its architecture nor the user's home layout enters the decoration pipeline. */
-export default memo(function CommonRoom({ session, character, activity, timeOfDay, reduceMotion, paused = false, friendship, onChooseSeat }) {
+/** Authored scenery with seat movement and read-only occupant profiles. Neither
+ * interaction enters the user's home decoration/persistence pipeline. */
+export default memo(function CommonRoom({ session, character, activity, timeOfDay, reduceMotion, paused = false, friendship, friends = [], onChooseSeat }) {
+  const { t } = useI18n();
   const scene = COMMON_PLACES[session.sceneId];
   const uid = useId();
   const svgRef = useRef(null);
+  const zoomViewBox = useRoomZoom({ viewBox: scene.viewBox || "-260 -190 580 470", enabled: !paused });
   const chooserRef = useRef(null);
   const guestRef = useRef(null);
   const returnFocusRef = useRef(false);
@@ -96,7 +126,26 @@ export default memo(function CommonRoom({ session, character, activity, timeOfDa
   const [hintVisible, setHintVisible] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [dragTargetId, setDragTargetId] = useState(null);
+  // Keep the identity being read if presence changes while the modal is open.
+  const [profilePerson, setProfilePerson] = useState(null);
+  const profileTrigger = useRef(null);
   const [now, setNow] = useState(Date.now);
+  const inspect = (person, trigger) => {
+    if (choosing || dragRef.current || paused) return;
+    profileTrigger.current = trigger;
+    setProfilePerson({ username: person.username, displayName: person.label,
+      avatar: person.avatar || person.label.slice(0, 1) });
+  };
+  const closeProfile = () => {
+    setProfilePerson(null);
+    const trigger = profileTrigger.current;
+    // Seat-keyed SVG nodes can survive a turnover and represent someone else.
+    const samePerson = trigger?.dataset.commonPerson === profilePerson.username
+      || trigger?.dataset.commonProfileName === profilePerson.username;
+    (trigger?.isConnected && samePerson ? trigger : guestRef.current)?.focus({ preventScroll: true });
+  };
+  const onInspect = choosing || dragging || paused ? undefined : inspect;
+  const profileFriend = profilePerson && (friends.find(friend => friend.username === profilePerson.username) || profilePerson);
   useEffect(() => {
     if (paused) return undefined;
     setNow(Date.now());
@@ -203,10 +252,12 @@ export default memo(function CommonRoom({ session, character, activity, timeOfDa
   const props = resolveCommonProps(scene);
   const layers = (level, part = "all") => {
     const entries = props.filter((p) => (p.level || "ground") === level)
-      .filter((p) => part === "all" || (part === "wall") === !!ISO_ITEMS[p.item].wall)
+      .filter((p) => part === "surface" ? (ISO_ITEMS[p.item].layer || 0) < 0
+        : part === "above-surface" ? (ISO_ITEMS[p.item].layer || 0) >= 0
+        : part === "all" || (part === "wall") === !!ISO_ITEMS[p.item].wall)
       .map((p) => ({ id: p.id, depth: p._depth ?? isoDepth(p),
         layer: ISO_ITEMS[p.item].layer || 0, p }));
-    for (const seat of part === "wall" ? [] : scene.seats.filter((seat) => seat.level === level)) {
+    for (const seat of part === "wall" || part === "surface" ? [] : scene.seats.filter((seat) => seat.level === level)) {
       const person = people.get(seat.id);
       const guest = seat.id === session.guestSeatId;
       if ((!person && !guest) || (guest && dragging)) continue;
@@ -219,6 +270,7 @@ export default memo(function CommonRoom({ session, character, activity, timeOfDa
           ? props.find((p) => p.on === entry.id && ISO_ITEMS[p.item].glow && !p.off) : null} /> :
         <SeatedPerson key={entry.id} {...entry} scene={scene} character={character} activity={activity} now={now}
           guestRef={guestRef}
+          onInspect={onInspect} profileLabel={entry.person ? t('friends.profile.open', { name: entry.person.label }) : undefined}
           onGrab={startGuestDrag} onChoose={() => setChoosing(true)} />);
   };
   // Floor lift and clip share one coordinate space. Lifting only each pool
@@ -227,7 +279,7 @@ export default memo(function CommonRoom({ session, character, activity, timeOfDa
     {props.filter((p) => (p.level || "ground") === level).map((p) => {
       const item = ISO_ITEMS[p.item];
       if (!item.glow || p.off) return null;
-      const [w, d] = footOf(p.item, p.rot);
+      const [w, d] = footOf(p);
       const at = project(p.gx + w / 2, p.gy + d / 2);
       const [radius, strength] = item.glow;
       return <g key={`pool-${p.id}`} data-common-light={p.id}
@@ -242,6 +294,7 @@ export default memo(function CommonRoom({ session, character, activity, timeOfDa
   // a tower-like step in the cottage silhouette. Keep its existing ceiling
   // clearance, but carry that roof elevation continuously across both walls.
   const cottageRoofH = WALL_H + (scene.surfaces.nook?.z || 0);
+  const shellRuns = [{ plane: 'gx', at: 0, from: 0, to: scene.d }, { plane: 'gy', at: 0, from: 0, to: scene.w }];
   const partitionStart = project(6.5, 0);
   const partitionEnd = project(6.5, 4);
   const partitionBulbs = Array.from({ length: 8 }, (_, i) => {
@@ -252,8 +305,8 @@ export default memo(function CommonRoom({ session, character, activity, timeOfDa
     };
   });
   return <div className="absolute inset-0 overflow-hidden" data-common-room={scene.id}>
-    <svg ref={svgRef} viewBox={scene.viewBox || "-260 -190 580 470"}
-      className={`h-full w-full ${reduceMotion ? "cottage-preview" : scene.kind === "library" ? "common-library-calm" : ""}`} role="img" aria-label={scene.ariaLabel}
+    <svg ref={svgRef} data-room-renderer="glb-composite" viewBox={zoomViewBox}
+      className={`h-full w-full ${reduceMotion ? "cottage-preview" : scene.kind === "library" ? "common-library-calm" : ""}`} role="group" aria-label={scene.ariaLabel}
       onPointerMove={moveGuestDrag} onPointerUp={endGuestDrag} onPointerCancel={endGuestDrag}
       onLostPointerCapture={endGuestDrag}>
       <defs>
@@ -277,11 +330,13 @@ export default memo(function CommonRoom({ session, character, activity, timeOfDa
             timeOfDay={timeOfDay} layers={layers} lightPools={lightPools} />
         ) : scene.kind === "garden" ? (
           <CommonGardenScene scene={scene} uid={uid} clip={clip} glow={glow}
-            layers={layers} lightPools={lightPools} />
+            layers={layers} lightPools={lightPools} reduceMotion={reduceMotion} paused={paused} />
         ) : <>
         {/* Rear walls and windows are deliberately behind every floor level. */}
         <polygon data-common-shell-wall="left" points={wallRect("left", 0, scene.d, 0, cottageRoofH)} fill="#a89484" />
         <polygon data-common-shell-wall="right" points={wallRect("right", 0, scene.w, 0, cottageRoofH)} fill="#8f817c" />
+        {shellRuns.map(run => <WallSection key={run.plane} run={run} runs={shellRuns}
+          height={cottageRoofH} fill={run.plane === 'gx' ? '#a89484' : '#8f817c'} />)}
         {/* Panelling and a continuous rail make the walls feel furnished even
             where a shelf cannot fit, echoing the reference's blue wainscot. */}
         <polygon points={wallRect("left", 0, 9, 0, 43)} fill="#746e69" opacity=".55" />
@@ -368,7 +423,8 @@ export default memo(function CommonRoom({ session, character, activity, timeOfDa
         const guest = seat.id === session.guestSeatId;
         if ((!person && !guest) || (guest && dragging)) return null;
         return <SeatedName key={`name-${seat.id}`} seat={seat} scene={scene}
-          person={person} guest={guest} friendship={friendship} />;
+          person={person} guest={guest} friendship={friendship} onInspect={onInspect}
+          profileLabel={person ? t('friends.profile.open', { name: person.label }) : undefined} />;
       })}
       {dragging && <g data-common-held="true" pointerEvents="none" ref={(node) => {
         heldRef.current = node;
@@ -403,5 +459,8 @@ export default memo(function CommonRoom({ session, character, activity, timeOfDa
         </button>; })}
       </div>}
     </div>}
+    {profileFriend && <FriendProfile id={`${uid}-profile`} friend={profileFriend}
+      friendshipPoints={friendship?.[profileFriend.username] || 0}
+      stats={npcDailyStats(profileFriend.username, now)} now={now} onClose={closeProfile} />}
   </div>;
 });

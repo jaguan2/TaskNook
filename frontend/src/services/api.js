@@ -139,6 +139,10 @@ export const api = {
   deleteEvent: (id) => request("DELETE", `/events/${id}`),
 
   // room decoration (flat layout + isometric layout travel together)
+  listRoomDesigns: () => request("GET", "/room/designs"),
+  createRoomDesign: (name, snapshot) => request("POST", "/room/designs", { name, snapshot }),
+  updateRoomDesign: (id, patch) => request("PATCH", `/room/designs/${encodeURIComponent(id)}`, patch),
+  deleteRoomDesign: id => request("DELETE", `/room/designs/${encodeURIComponent(id)}`),
   getRoom: () => request("GET", "/room"),
   saveRoom: (placements, iso) => request("PUT", "/room", { placements, iso }),
   // What you focused ON during one day. Fetched per selected day rather than

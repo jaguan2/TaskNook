@@ -1,6 +1,6 @@
 ﻿"""Optional desktop update notifications; importing this module has no side effects.
 
-The repository remains the distribution channel. We never execute a remote URL
+GitHub Releases is the distribution channel. We never execute a remote URL
 or replace a running executable: accepting opens the fixed GitHub download.
 """
 import json
@@ -49,11 +49,16 @@ def newer_build(current, remote):
     )
 
 
-def fetch_manifest(channel):
-    # Channel comes from the bundled build, never from network-provided URLs.
+def release_asset_url(channel, asset):
+    """Only fixed repository/channel destinations, never feed-provided URLs."""
     if channel not in ("main", "dev"):
         raise ValueError("Unknown update channel")
-    url = f"https://raw.githubusercontent.com/{REPOSITORY}/{channel}/desktop-update.json"
+    release = "latest/download" if channel == "main" else "download/desktop-dev"
+    return f"https://github.com/{REPOSITORY}/releases/{release}/{asset}"
+
+
+def fetch_manifest(channel):
+    url = release_asset_url(channel, "desktop-update.json")
     request = urllib.request.Request(url, headers={"User-Agent": "TaskNook-update-check", "Cache-Control": "no-cache"})
     with urllib.request.urlopen(request, timeout=8) as response:
         data = response.read(MAX_MANIFEST + 1)
@@ -108,7 +113,7 @@ def check_once(current, state_path, confirm, *, fetch=fetch_manifest,
         )
         if accepted and not closed():
             # Ignore any download_url supplied by the feed.
-            url = f"https://github.com/{REPOSITORY}/raw/refs/heads/{current['channel']}/TaskNook.exe"
+            url = release_asset_url(current["channel"], "TaskNook.exe")
             if not open_url(url):
                 return "browser-unavailable"
             return "download-opened"

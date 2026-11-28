@@ -59,6 +59,8 @@ class User(db.Model):
     # [{id, item, x, y}] placements. The frontend owns the catalog; the
     # backend just keeps the layout safe alongside the rest of the user's data.
     room_config = db.Column(db.Text, nullable=True)
+    # Bounded named room snapshots, independent of the currently applied room.
+    room_designs = db.Column(db.Text, nullable=True)
     # Who you are (JSON string): mbti, birthDate, pronouns, bio… A blob rather
     # than a column per field on purpose — same bargain as room_config, and the
     # whole point of a profile is that fields get added later. A new question

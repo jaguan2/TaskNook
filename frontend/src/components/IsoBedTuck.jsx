@@ -1,6 +1,7 @@
 import { project } from "../lib/iso";
 import { ISO_ITEMS } from "../lib/isoRoom";
 import { BedTuckCover } from "./IsoItems";
+import IsoCatalogModel from './IsoCatalogModel';
 
 /**
  * The bed itself paints before its sleeper for depth sorting. Repainting only
@@ -10,14 +11,16 @@ import { BedTuckCover } from "./IsoItems";
 export default function IsoBedTuck({ lieOn, personaAt }) {
   if (!lieOn || !ISO_ITEMS[lieOn.item]?.tuck) return null;
   const bedAt = project(lieOn.gx, lieOn.gy);
-  const cover = <BedTuckCover />;
+  const cover = <BedTuckCover dimensions={lieOn.dimensions} />;
   return (
     <g
       transform={`translate(${bedAt.x - personaAt.x},${bedAt.y - personaAt.y})`}
       // An unpainted bed uses the duvet's own fallback, never its sleeper's tint.
       style={{ "--tint": lieOn.tint || "initial" }}
     >
-      {(lieOn.rot || 0) % 2 === 1 ? <g transform="scale(-1,1)">{cover}</g> : cover}
+      <IsoCatalogModel item="bed" tint={lieOn.tint} colors={lieOn.colors} dimensions={lieOn.dimensions} rot={lieOn.rot || 0} part="duvet">
+        {(lieOn.rot || 0) % 2 === 1 ? <g transform="scale(-1,1)">{cover}</g> : cover}
+      </IsoCatalogModel>
     </g>
   );
 }

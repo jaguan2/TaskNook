@@ -1,3 +1,6 @@
+import { FURNITURE_COLOR_PARTS } from './furnitureColors.js';
+import { DEFAULT_BED_DIMENSIONS } from './furnitureDimensions.js';
+
 // Static vocabulary for the isometric room engine: environments, item
 // metadata, picker sections and pet customization. Placement behavior and
 // geometry stay in isoRoom.js; that module re-exports this public catalog so
@@ -46,10 +49,7 @@ export const ISO_ENVS = {
     preview: "#503522",
     lip: ["#2a1a12", "#221410"],
     window: true,
-    // The only indoor env without them, which is why the Reading room and the
-    // Study hall had NOTHING above eye level — both have walls shelved end to
-    // end, so there's no free run to hang a pendant in, and the env is the
-    // only place the ceiling zone can be filled without displacing furniture.
+    // Ambient lighting belongs to the environment, above bookcases and desks.
     lights: true,
   },
   cafe: {
@@ -129,13 +129,10 @@ export const ISO_ITEMS = {
   squarerug: { label: "Square rug", icon: "🟪", foot: [2.5, 2], layer: -1, hitH: 10, softSeat: true },
   desk: { label: "Workstation", icon: "🖥️", foot: [2.2, 1.2], hitH: 44, surface: 30, backView: true },
   stool: { label: "Stool", icon: "🪑", foot: [0.8, 0.8], hitH: 28, seat: 20 },
-  // Every item here is hand-drawn SVG (see the notes atop the Iso*Items modules). The
-  // Kenney PNG era left two flags behind that no catalog entry needs any
-  // more: `noMirror` (raster needed a second render per orientation; vector
-  // just mirrors) and `variants` (raster needed pre-shaded colourway files;
-  // vector reads `--tint` and takes any colour). `tintable: false` survives
-  // for the handful of pieces that are inherently multi-coloured — an
-  // aquarium, a pond — where one flat colour would destroy them.
+  // Props use complete GLB geometry in all four facings; customized actors
+  // and graphics-failure fallback retain their SVG drawings. `backView` only
+  // describes fallback artwork and does not limit a model's rotation. Fixed
+  // palettes opt out of recolouring with `tintable: false`.
   //
   // `seat` is where a persona's feet land, so it tracks the actual cushion
   // top; `hitH` parks the ⟳/✕ buttons just clear of the tallest part. Both
@@ -145,10 +142,13 @@ export const ISO_ITEMS = {
   // `surface: <px>` is a top things can be PUT ON, and `stacks: true` marks an
   // item small enough to be put there — see surfaceFor(). Every value is a
   // real sprite height, so a mug lands on a table top and not in mid-air.
-  sofa: { label: "Sofa", icon: "🛋️", foot: [2, 0.85], hitH: 37, seat: 22, backView: true },
-  armchair: { label: "Armchair", icon: "💺", foot: [1, 0.85], hitH: 37, seat: 22, backView: true },
+  sofa: { label: "Sofa", icon: "🛋️", foot: [2, 0.85], hitH: 38, seat: 17, backView: true },
+  armchair: { label: "Armchair", icon: "💺", foot: [1, 0.85], hitH: 38, seat: 18, backView: true },
   nightstand: { label: "Nightstand", icon: "🗄️", foot: [0.7, 0.7], hitH: 30, surface: 24 },
-  chair: { label: "Wooden chair", icon: "🪑", foot: [0.7, 0.7], hitH: 46, seat: 19, backView: true },
+  chair: { label: "Wooden chair", icon: "🪑", foot: [0.7, 0.7], hitH: 44, seat: 17, backView: true },
+  spindlechair: { label: "Spindle chair", icon: "🪑", foot: [0.7, 0.7], hitH: 42, seat: 17, backView: true },
+  foldingchair: { label: "Folding chair", icon: "🪑", foot: [0.7, 0.75], hitH: 39, seat: 16, backView: true },
+  loungechair: { label: "Lounge chair", icon: "💺", foot: [0.9, 0.9], hitH: 38, seat: 18, backView: true },
   shelf: { label: "Open shelf", icon: "🪜", foot: [1, 0.5], hitH: 60 },
   plantshelf: { label: "Plant display", icon: "🌿", foot: [1.5, 0.6], hitH: 74 },
   bookcase: { label: "Wide bookcase", icon: "📚", foot: [2, 0.6], hitH: 66 },
@@ -214,7 +214,7 @@ export const ISO_ITEMS = {
   coconutpalm: { label: "Coconut palm", icon: "🌴", foot: [1.5, 1.5], hitH: 122 },
   poolumbrella: { label: "Pool umbrella", icon: "⛱️", foot: [1.5, 1.5], hitH: 86 },
   beachball: { label: "Beach ball", icon: "🏖️", foot: [0.6, 0.6], hitH: 22, tintable: false },
-  sunlounger: { label: "Sun lounger", icon: "🪑", foot: [1.6, 0.85], hitH: 46, seat: 18, lie: true },
+  sunlounger: { forward: "+X", lieRise: 14, label: "Sun lounger", icon: "🪑", foot: [1.6, 0.85], hitH: 46, seat: 18, lie: true },
   // ---- kitchen ---------------------------------------------------------
   oven: { label: "Oven", icon: "🍳", foot: [0.9, 0.7], hitH: 42, surface: 40 },
   sink: { label: "Sink", icon: "🚰", foot: [0.9, 0.65], hitH: 36 },
@@ -245,13 +245,14 @@ export const ISO_ITEMS = {
   coffeetable: { label: "Coffee table", icon: "☕", foot: [1.4, 0.9], hitH: 24, surface: 19 },
   // The tint paints the DUVET (mattress and pillows stay linen-white).
   // seat = the duvet's top edge, hitH = clear of the headboard.
-  bed: { label: "Bed", icon: "🛏️", foot: [2, 2.8], hitH: 40, seat: 18, lie: true, tuck: true },
+  bed: { label: "Bed", icon: "🛏️", foot: [DEFAULT_BED_DIMENSIONS.w, DEFAULT_BED_DIMENSIONS.d],
+    hitH: 40, seat: 18, lie: true, tuck: true, colorParts: FURNITURE_COLOR_PARTS.bed },
   cushion: { label: "Floor cushion", icon: "🧶", foot: [0.9, 0.9], hitH: 18, seat: 13 },
   flowercushion: { label: "Flower cushion", icon: "🌼", foot: [1, 1], hitH: 18, seat: 13 },
   // ---- storage & seating ----
   wardrobe: { label: "Wardrobe", icon: "🚪", foot: [1.4, 0.7], hitH: 92 },
   dresser: { label: "Dresser", icon: "🧦", foot: [1.6, 0.6], hitH: 42, surface: 34 },
-  deskchair: { label: "Desk chair", icon: "💺", foot: [0.8, 0.8], hitH: 50, seat: 24, backView: true },
+  deskchair: { label: "Desk chair", icon: "💺", foot: [0.8, 0.8], hitH: 47, seat: 21, backView: true },
   beanbag: { label: "Beanbag", icon: "🫘", foot: [1.1, 1.1], hitH: 26, seat: 15 },
   standmirror: { label: "Standing mirror", icon: "🪞", foot: [0.6, 0.4], hitH: 70 },
   // ---- the small stuff that makes a room look lived in ----
@@ -378,7 +379,7 @@ export const ISO_ITEMS = {
   // a checkered board is two colours by definition — one flat tint erases it
   chess: { label: "Chess set", icon: "♟️", foot: [0.6, 0.5], hitH: 14, stacks: true, tintable: false },
   // ---- more outdoors ----
-  hammock: { label: "Hammock", icon: "🏝️", foot: [2.2, 0.9], hitH: 44, seat: 22, lie: true },
+  hammock: { forward: "+X", lieLift: 6, label: "Hammock", icon: "🏝️", foot: [2.2, 0.9], hitH: 44, seat: 22, lie: true },
   lantern: { label: "Garden lantern", icon: "🏮", foot: [0.5, 0.5], hitH: 58, flicker: true, glow: [26, 0.45] },
 };
 
@@ -396,7 +397,7 @@ export const ISO_ITEMS = {
 export const ISO_ITEM_GROUPS = [
   {
     label: "Seating & beds",
-    keys: ["sofa", "armchair", "chair", "deskchair", "stool", "woodstool", "beanbag",
+    keys: ["sofa", "armchair", "loungechair", "chair", "spindlechair", "foldingchair", "deskchair", "stool", "woodstool", "beanbag",
       "cushion", "flowercushion", "bed", "bench", "log", "hammock"],
   },
   {

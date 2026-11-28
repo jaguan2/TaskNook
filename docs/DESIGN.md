@@ -16,6 +16,11 @@ panels and dialogs. The app should read as *a cozy place that happens to
 track tasks*, not a tracker with a mascot. Panels exist only for infrequent
 configuration; anything touched daily lives on the scene.
 
+Task readability is a deliberate exception to bare scene text: the To-Do list
+uses a content-sized frosted surface above the room (owner decision, November
+15, 2026). It grows with tasks, then scrolls its rows while the heading and
+quick-add field remain visible. See [the readability contract](TASK_HUD_READABILITY.md).
+
 ## Screen composition
 
 The screen has an ownership map — respect it:
@@ -23,7 +28,7 @@ The screen has an ownership map — respect it:
 | Zone | Owner |
 |---|---|
 | Top-left | Focus timer card + goal/streak chip |
-| Top-right | To-Do list (chromeless) |
+| Top-right | To-Do list on a content-sized frosted surface |
 | Bottom-center | Music transport bar (and the tint picker while decorating) |
 | Bottom-right | Clock / toggles / account cluster |
 | Bottom-left | Signature; decorating chip while editing |
@@ -67,12 +72,11 @@ The screen has an ownership map — respect it:
   same falloff shape rather than a fixed blob. It stacks with the wall-base
   occlusion: together they say "this is a room with air in it", which no amount
   of per-sprite detail can.
-- **When the presets have no room, put it in the ENV.** The Reading room and
-  Study hall had nothing above eye level, but both are shelved wall to wall —
-  there is no free run to hang a pendant in without evicting furniture. The
-  fix was one line: `library` was the only indoor env without `lights`. An env
-  flag dresses every room built on it, present and future, and can't collide
-  with a placement. Reach for the env before editing a preset.
+- **Ambient dressing belongs in the environment.** The library environment
+  owns lights above bookcases and desks. An environment flag dresses each room
+  using it without consuming floor space. Personal presets should contain a
+  few purposeful furniture groups, with the floor fitted around them; larger
+  common places retain space for groups. See [room composition](ROOM_LAYOUT_COMPOSITION.md).
 - **Detail belongs in the shared helper before the individual sprite.** Ninety
   pieces are built from a handful of primitives, so one edit there raises the
   whole catalog and keeps it consistent — an over-detailed bookshelf beside
@@ -80,6 +84,10 @@ The screen has an ownership map — respect it:
   (a short dark band where a box meets what it stands on) is the clearest
   case: without it every object looks pasted onto the floor rather than
   resting on it, and it cost one function to fix everywhere.
+- **Exterior walls have a section.** Project their thickness outward from the
+  saved inner plane, with visible top caps and shaded near ends. Perpendicular
+  caps share an outer corner; low cutaways keep a finished section. Previews
+  and indoor common places use the same construction. See [wall depth](ISOMETRIC_WALL_DEPTH.md).
 - **A border has to be an area, not a line.** The five base rugs were a solid
   diamond with a hairline stroke inside and read as flat shapes with no
   pattern at all; the fix is an inset lighter field, so the border is the rim
@@ -162,7 +170,14 @@ The screen has an ownership map — respect it:
   - **Check the poses a new state makes possible.** Holding a mug meant the
     eye-rub had to stand down: at 186° the arm swings the cup over the face
     upside down. A prop is only half of a pose.
-- **No motion in reading zones** (HUD corners). Ever.
+- **No ambient motion in reading zones** (HUD corners). User-triggered feedback
+  is brief and local: a selection or successful add may pulse once (240ms),
+  never on timer ticks or attempted saves. Keep play/pause and menu controls
+  mounted while their icons crossfade through at most 2px of blur (160ms).
+  Expand options inside the existing surface (220ms), keeping closed controls
+  inert. Drawer headings and content arrive in sequence; keyboard-opened drawers
+  focus their heading after arrival only if the user has not already moved focus.
+  Reduced motion removes pulses, blur, movement and stagger delays.
 - **Every animation class goes in the reduced-motion block.** No exceptions.
 - **A CSS *transition* is invisible to that block.** `animation: none` cannot
   touch one, so a transition that moves something needs its own gate. Three
@@ -272,14 +287,15 @@ The screen has an ownership map — respect it:
     escalation is 2–4 discrete parametric leg POSES (the `SeatedLeg`
     vocabulary), not more articulation.
   - **Picking someone up is its own pose, not a lifted standing one.** Moving
-    your people is a drag-and-drop: the figure leaves the floor and dangles
-    from the cursor (`held-dangle`, ±4.5° about the top of the head), limbs
-    hanging a few degrees off vertical from their own joints, gestures stood
-    down. Everything that says "my feet are on something" has to go with it —
-    the contact shadow, the glide, the grab target. The cursor is the hand
-    (`grabbing`); no hand sprite is drawn, because the read comes from the
-    dangle and the limp limbs. A dashed diamond under the feet keeps the
-    legality feedback the marker had.
+    your people is a drag-and-drop: the figure leaves the floor with softly
+    bent knees, joined hips/ankles and a single quiet whole-body sway
+    (`resident-held`, ±1.2° with a 0.65px lift over 3.2s). Arms turn gently around
+    their shoulder anchors; breathing, walking and idle gestures stand down.
+    Reduced motion retains the static pickup pose. Everything that says "my
+    feet are on something" has to go with pickup — the contact shadow, the
+    glide, the grab target. The cursor is the hand (`grabbing`); a dashed diamond
+    keeps landing legality visible. Pets retain their separate `held-dangle`
+    pose. See [the fit simulation](CHARACTER_MOTION_FIT.md) for repeatable checks.
   - Arm gestures stand down mid-stride, the same way they yield to typing —
     and a two-part gesture must gate BOTH halves (the eye-rub's head half was
     left playing the first time the arm half gained a condition, which leans a
@@ -572,6 +588,10 @@ chair, because a preview that lies is worse than no preview.
 - **Gesture-first**: wheel = zoom (cursor-anchored), drag empty space = pan,
   double-click = recenter, drag item = move, Backspace = delete selection,
   Escape = exit mode (before closing panels).
+  Ctrl/Command + `+`/`−` zooms the room around its current centre; Ctrl/Command
+  + `0` resets its view. These camera commands preserve HUD size and focused
+  drafts, and stand down behind modals. Classic and common rooms share the
+  shortcuts; preview cards do not. See [zoom ownership and checks](ROOM_ZOOM_SHORTCUTS.md).
 - **Forgiving targets**: iso hit-testing is painted pixels + the footprint
   diamond — never bounding boxes (tall sprites blanket everything behind
   them).
@@ -625,6 +645,14 @@ chair, because a preview that lies is worse than no preview.
   as a prop instead. The lightning flash is the standing example: a
   full-screen white pulse is a photosensitivity concern, not just a motion
   one.
+- **Language is display state, never persistence identity.** Settings →
+  Language stores a locale code (`en`, `es`, `zh-CN`, `ja`, `ko`) separately
+  from the main room/task store. Catalog items, presets and common places keep
+  their stable English keys in SQLite/local storage and resolve translated
+  labels only while rendering. User-written task titles, room names and saved
+  look names are never translated. New languages belong in `src/i18n/`, must
+  fall back to English per key, and must pass the catalog coverage test before
+  shipping.
 
 ## Chrome vocabulary
 
@@ -689,3 +717,23 @@ chair, because a preview that lies is worse than no preview.
 - [ ] Any new animation added to the `data-motion="reduced"` list?
 - [ ] Does every way it can refuse say so (toast), rather than doing nothing?
 - [ ] Screenshot-reviewed at 1440×900 AND a short window (~1150×720)?
+
+## Furniture facing and group composition
+
+Compose each conversation or dining group around its actual table. Opposing and adjacent seats turn toward the same activity; edge shelves open into the usable room, and scenic benches face their view. A room's couches share a default upholstery, with independent manual recolouring available. New couches inherit existing upholstery at creation.
+
+Direction is stored in `rot`, preserved across saves, and rendered from the model's real geometry. Occupants follow that same direction, including native X-axis recliners and hammocks. See [the direction contract and layout audit](ROOM_LAYOUT_DIRECTIONS.md) before editing a preset or common place.
+
+## Decorate workflow
+
+Decorate is a temporary editing workspace. Furniture browsing opens first, with searchable categories; room dimensions, floor plans and presets sit under Room setup. Adding a piece closes the drawer and selects it on the canvas. The Furniture button reopens the remembered search/category.
+
+The selected-piece inspector offers labelled left/right turns, copy and remove, then Move, Colours and Size tools. Colour controls start from the authored material. Beds expose their blanket, frame, sheets and pillows separately. Size uses half-tile steps and retains the drag handle. Move and Drag resize handle collapse the inspector to keep the canvas reachable in short windows; selecting the piece opens it again.
+
+Floating controls above a selected piece stay icon-only, ordered rotate, resize (when supported), then remove. Facing and dimension readouts remain in accessible button labels rather than floating over the furniture. A blocked resize still shows its No space feedback; the explicit Size tool retains its measurements.
+
+Selected beds, sofas, desks and floor-standing shelves also expose four footprint corner grips. Dragging a grip changes the span from that corner while keeping the opposite grid corner fixed. Handles have padded hit targets, directional cursors and keyboard labels; arrows change width/depth and Home restores the original size. No extra measurements float above the piece. In short windows Move collapses the inspector to leave the grips reachable. Wall shelves retain their wall-mounted resize control.
+
+Turning furniture must leave room for the whole resulting arrangement. A desk cannot turn through its chair, and shrinking its top must not merge separate props. Refused changes leave the current arrangement and undo history intact. A blocked resize retains its last clear size; returning a move/resize drag to the press point restores the original arrangement without saving an edit.
+
+The compact bottom toolbar keeps Furniture, undo, redo and Done visible. The inspector scrolls above the bottom rail in narrow windows. Pointer previews use green/red footprint feedback, save only on release, and cancel with Escape. Undo/redo cover room edits during the current session. Keyboard help stays beside the relevant controls; typing in fields never moves, rotates or deletes furniture.

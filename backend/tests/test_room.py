@@ -3,16 +3,38 @@ the round trip, and malformed payloads must never reach the database."""
 import json
 import pathlib
 import re
+import subprocess
 
 import pytest
 
 from app import create_app
+from routes.room_profile import FURNITURE_SIZE_LIMITS
 
 
 @pytest.fixture()
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("TASKNOOK_DB", str(tmp_path / "room.db"))
     return create_app()
+
+
+def test_furniture_size_limits_match_frontend():
+    root = pathlib.Path(__file__).resolve().parents[2]
+    script = "import { RESIZABLE_FURNITURE as r } from './frontend/src/lib/furnitureDimensions.js'; console.log(JSON.stringify(Object.fromEntries(Object.entries(r).map(([k,v]) => [k,[v.minW,v.maxW,v.minD,v.maxD]]))));"
+    actual = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", script], cwd=root, text=True))
+    assert actual == {key: list(bounds) for key, bounds in FURNITURE_SIZE_LIMITS.items()}
+
+
+@pytest.mark.parametrize("item", FURNITURE_SIZE_LIMITS)
+def test_all_resizable_furniture_preserves_sizes_and_customization(client, auth, item):
+    min_w, max_w, min_d, max_d = FURNITURE_SIZE_LIMITS[item]
+    placement = {"id": "sized", "item": item, "gx": 1, "gy": 1, "rot": 1, "tint": "#7799aa"}
+    if item in {"bookshelf", "bookcase", "shelf", "ladder", "plantshelf", "wallshelf"}:
+        placement["decor"] = {"layout": "mixed", "bookColor": "#598fa4"}
+    for w, d in [(min_w, min_d), (max_w, max_d)]:
+        placement["dimensions"] = {"w": w, "d": d}
+        data = {"placements": [], "iso": {"version": 2, "w": 10, "d": 10, "placements": [placement]}}
+        assert client.put("/api/room", json=data, headers=auth).status_code == 200
+        assert client.get("/api/room", headers=auth).get_json()["iso"]["placements"][0] == placement
 
 
 @pytest.fixture()
@@ -524,6 +546,93 @@ def test_iso_pet_identity_round_trips(client, auth):
     assert saved["placements"][1]["look"] == "corgi"
 
 
+def test_pet_size_form_and_growth_round_trip_without_server_clock_changes(client, auth):
+    """The server keeps both running and paused clocks as authored snapshots."""
+    placements = [
+        {
+            "id": "baby", "item": "cat", "gx": 2, "gy": 3,
+            "name": "Mochi", "temper": "curious", "look": "calico",
+            "petSize": 0.75, "petForm": "slender",
+            "growth": {"ageMs": 0, "startedAt": 1_800_000_000_000},
+        },
+        {
+            "id": "paused", "item": "dog", "gx": 4, "gy": 3,
+            "petSize": 0.875, "petForm": "round",
+            "growth": {"ageMs": 500_000, "startedAt": None},
+        },
+        {
+            "id": "adult", "item": "bunny", "gx": 6, "gy": 3,
+            "petSize": 1, "petForm": "natural",
+            "growth": {"ageMs": 2_678_400_000, "startedAt": 8_640_000_000_000_000},
+        },
+        {"id": "legacy", "item": "cat", "gx": 1, "gy": 5},
+    ]
+    flat = [{
+        "id": "flat", "item": "cat", "x": 100, "y": 200,
+        "petSize": 1.0, "petForm": "natural",
+        "growth": {"ageMs": 0, "startedAt": 0},
+    }]
+    payload = {"placements": flat, "iso": {"w": 9, "d": 7, "placements": placements}}
+    assert client.put("/api/room", json=payload, headers=auth).status_code == 200
+    assert client.get("/api/room", headers=auth).get_json() == payload
+
+    # Pausing/resuming is a new valid snapshot; saving does not reset age, add
+    # elapsed server time, or discard the independently selected form/size.
+    placements[1]["growth"] = {"ageMs": 750_000, "startedAt": 1_800_000_100_000}
+    assert client.put("/api/room", json=payload, headers=auth).status_code == 200
+    assert client.get("/api/room", headers=auth).get_json() == payload
+
+
+def test_pet_growth_envelope_is_bounded_without_catalog_awareness(client, auth):
+    iso = {"w": 9, "d": 7, "placements": [{
+        "id": "future", "item": "future-pet", "gx": 2, "gy": 3,
+        "petSize": 0.9, "petForm": "round",
+        "growth": {"ageMs": 1234, "startedAt": None},
+    }]}
+    payload = {"placements": [], "iso": iso}
+    assert client.put("/api/room", json=payload, headers=auth).status_code == 200
+    assert client.get("/api/room", headers=auth).get_json() == payload
+
+
+def test_room_rejects_malformed_pet_variation_without_replacing_saved_layout(client, auth):
+    assert client.put("/api/room", json={"placements": LAYOUT, "iso": ISO}, headers=auth).status_code == 200
+    malformed = [
+        ("petSize", value) for value in (
+            None, True, False, "0.9", [], {}, 0.749, 1.001, 10**100,
+            float("nan"), float("inf"), float("-inf"),
+        )
+    ] + [("petForm", value) for value in (None, "", "wide", True, 1, [], {})]
+    for field, value in malformed:
+        placement = {"id": "pet", "item": "cat", "gx": 2, "gy": 3, field: value}
+        iso = {"w": 9, "d": 7, "placements": [placement]}
+        res = client.put("/api/room", json={"placements": [], "iso": iso}, headers=auth)
+        assert res.status_code == 400, f"accepted {field}={value!r}"
+    assert client.get("/api/room", headers=auth).get_json() == {"placements": LAYOUT, "iso": ISO}
+
+
+def test_room_rejects_malformed_pet_growth_without_replacing_saved_layout(client, auth):
+    assert client.put("/api/room", json={"placements": LAYOUT, "iso": ISO}, headers=auth).status_code == 200
+    malformed = [
+        None, [], "baby", True, {}, {"ageMs": 0}, {"startedAt": None},
+        {"ageMs": 0, "startedAt": None, "extra": "discarding me would hide a client bug"},
+    ]
+    malformed += [{"ageMs": age, "startedAt": None} for age in (
+        None, True, False, -1, 2_678_400_001, 1.0, "1000", [], {},
+        float("nan"), float("inf"), 10**100,
+    )]
+    malformed += [{"ageMs": 0, "startedAt": started} for started in (
+        True, False, -1, 8_640_000_000_000_001, 1.0, "1000", [], {},
+        float("nan"), float("inf"), 10**100,
+    )]
+    for value in malformed:
+        iso = {"w": 9, "d": 7, "placements": [{
+            "id": "pet", "item": "cat", "gx": 2, "gy": 3, "growth": value,
+        }]}
+        res = client.put("/api/room", json={"placements": [], "iso": iso}, headers=auth)
+        assert res.status_code == 400, f"accepted growth={value!r}"
+    assert client.get("/api/room", headers=auth).get_json() == {"placements": LAYOUT, "iso": ISO}
+
+
 @pytest.mark.parametrize(
     "field,value",
     [
@@ -568,6 +677,22 @@ def test_pet_tempers_match_frontend():
     not pathlib.Path(__file__).resolve().parents[2].joinpath("frontend").exists(),
     reason="frontend sources not present",
 )
+def test_pet_forms_match_frontend():
+    source = pathlib.Path(__file__).resolve().parents[2] / "frontend/src/lib/pets.js"
+    js = source.read_text(encoding="utf-8")
+    block = re.search(r"export const PET_FORMS = \[(.*?)\];", js, re.S)
+    assert block, f"couldn't find PET_FORMS in {source} — has it moved?"
+    keys = set(re.findall(r"key: \"(\w+)\"", block.group(1)))
+    assert keys, "found PET_FORMS but parsed no keys out of it"
+    from routes.room_profile import PET_FORMS
+
+    assert keys == set(PET_FORMS)
+
+
+@pytest.mark.skipif(
+    not pathlib.Path(__file__).resolve().parents[2].joinpath("frontend").exists(),
+    reason="frontend sources not present",
+)
 def test_pet_looks_match_frontend():
     """CAT_COATS + DOG_BREEDS mirror app.py's flat PET_LOOKS whitelist — the
     same both-languages drift contract as PET_TEMPERS/ISO_ENVS. One flat set
@@ -603,3 +728,82 @@ def test_legacy_list_config_still_readable(app, client, auth):
 
 
 # The retired unlock ledger is exercised by the migration lifecycle tests.
+
+
+@pytest.mark.parametrize("dimensions", [{"w": 1, "d": 2}, {"w": 2.5, "d": 3.5}, {"w": 4, "d": 4}])
+def test_bed_dimensions_survive_room_roundtrip(client, auth, dimensions):
+    bed = {"id": "bed", "item": "bed", "gx": 1, "gy": 1, "rot": 3,
+           "dimensions": dimensions, "colors": {"pillows": "#aa7788"}}
+    data = {"placements": [], "iso": {"w": 8, "d": 8, "placements": [bed]}}
+    assert client.put("/api/room", json=data, headers=auth).status_code == 200
+    assert client.get("/api/room", headers=auth).get_json()["iso"]["placements"][0] == bed
+    del bed["dimensions"]
+    assert client.put("/api/room", json=data, headers=auth).status_code == 200
+    assert "dimensions" not in client.get("/api/room", headers=auth).get_json()["iso"]["placements"][0]
+
+
+@pytest.mark.parametrize("item,dimensions", [
+    ("chair", {"w": 1, "d": 2}), ("bed", None), ("bed", []),
+    ("bed", {"w": True, "d": 2}), ("bed", {"w": "2", "d": 2}),
+    ("bed", {"w": 0.5, "d": 2}), ("bed", {"w": 4.5, "d": 2}),
+    ("bed", {"w": 2, "d": 1.5}), ("bed", {"w": 2, "d": 4.5}),
+    ("bed", {"w": 1.25, "d": 2}), ("bed", {"w": 2, "d": 2.8}),
+    ("bed", {"w": 2}), ("bed", {"w": 2, "d": 2, "height": 9}),
+])
+def test_invalid_dimensions_do_not_overwrite_saved_room(client, auth, item, dimensions):
+    assert client.put("/api/room", json={"placements": LAYOUT}, headers=auth).status_code == 200
+    data = {"placements": [], "iso": {"w": 8, "d": 8, "placements": [
+        {"id": "bed", "item": item, "gx": 1, "gy": 1, "dimensions": dimensions}]}}
+    assert client.put("/api/room", json=data, headers=auth).status_code == 400
+    assert client.get("/api/room", headers=auth).get_json()["placements"] == LAYOUT
+
+
+def test_bed_material_colors_survive_room_roundtrip(client, auth):
+    placement = {"id": "bed-one", "item": "bed", "gx": 1, "gy": 1,
+                 "tint": "#778899", "colors": {"frame": "#AABBCC", "sheets": "#EECCBB", "pillows": "#ABCDEF"}}
+    data = {"placements": [], "iso": {"w": 8, "d": 7, "placements": [placement]}}
+    assert client.put("/api/room", json=data, headers=auth).status_code == 200
+    saved = client.get("/api/room", headers=auth).get_json()["iso"]["placements"][0]
+    assert saved["tint"] == "#778899"
+    assert saved["colors"] == {"frame": "#aabbcc", "sheets": "#eeccbb", "pillows": "#abcdef"}
+    placement["colors"] = {}
+    assert client.put("/api/room", json=data, headers=auth).status_code == 200
+    assert "colors" not in client.get("/api/room", headers=auth).get_json()["iso"]["placements"][0]
+
+
+@pytest.mark.parametrize("item,colors", [
+    ("chair", {"frame": "#aabbcc"}), ("bed", []), ("bed", None),
+    ("bed", {"frame": "red"}), ("bed", {"sheets": True}),
+    ("bed", {"pillows": 123}), ("bed", {"frame": "#fff"}),
+    ("bed", {"unknown": "#aabbcc"}),
+])
+def test_invalid_bed_colors_do_not_overwrite_saved_room(client, auth, item, colors):
+    assert client.put("/api/room", json={"placements": LAYOUT}, headers=auth).status_code == 200
+    data = {"placements": [], "iso": {"w": 8, "d": 7, "placements": [
+        {"id": "bed-one", "item": item, "gx": 1, "gy": 1, "colors": colors}]}}
+    assert client.put("/api/room", json=data, headers=auth).status_code == 400
+    assert client.get("/api/room", headers=auth).get_json()["placements"] == LAYOUT
+
+
+@pytest.mark.parametrize("item", ["bookshelf", "bookcase", "shelf", "ladder", "wallshelf", "plantshelf"])
+def test_shelf_contents_survive_room_roundtrip(client, auth, item):
+    placement = {"id": "stock", "item": item, "gx": 1, "gy": 1,
+                 "decor": {"layout": "mixed", "bookColor": "#598FA4"}}
+    data = {"placements": [], "iso": {"w": 8, "d": 7, "placements": [placement]}}
+    assert client.put("/api/room", json=data, headers=auth).status_code == 200
+    saved = client.get("/api/room", headers=auth).get_json()["iso"]["placements"][0]
+    assert saved["decor"] == {"layout": "mixed", "bookColor": "#598fa4"}
+
+
+@pytest.mark.parametrize("item,decor", [
+    ("desk", {"layout": "plants"}), ("shelf", []), ("shelf", None),
+    ("shelf", {"layout": "anything"}), ("shelf", {"layout": {}}),
+    ("shelf", {"bookColor": "red"}), ("shelf", {"bookColor": 123}),
+    ("shelf", {"extra": "unbounded"}),
+])
+def test_invalid_shelf_contents_do_not_overwrite_saved_room(client, auth, item, decor):
+    assert client.put("/api/room", json={"placements": LAYOUT}, headers=auth).status_code == 200
+    data = {"placements": [], "iso": {"w": 8, "d": 7, "placements": [
+        {"id": "stock", "item": item, "gx": 1, "gy": 1, "decor": decor}]}}
+    assert client.put("/api/room", json=data, headers=auth).status_code == 400
+    assert client.get("/api/room", headers=auth).get_json()["placements"] == LAYOUT

@@ -67,6 +67,7 @@ def make_pre_migrations(db_path):
     sql(db_path, "DROP TABLE conversation")
     sql(db_path, "DROP TABLE calendar_event")
     sql(db_path, "ALTER TABLE user DROP COLUMN room_config")
+    sql(db_path, "ALTER TABLE user DROP COLUMN room_designs")
     sql(db_path, "ALTER TABLE user DROP COLUMN profile")
     sql(db_path, "ALTER TABLE user DROP COLUMN character")
     sql(db_path, "ALTER TABLE user DROP COLUMN visit_access")
@@ -318,3 +319,16 @@ def test_baseline_revision_still_exists_in_history():
         if m:
             revisions.add(m.group(1))
     assert BASELINE_REVISION in revisions
+
+
+def test_saved_design_upgrade_preserves_existing_room_and_creates_backup(tmp_path, monkeypatch):
+    db_path = tmp_path / "design-upgrade.db"
+    app = boot(db_path, monkeypatch)
+    with app.app_context():
+        downgrade(revision="8c2f10a94d63")
+    sql(db_path, "UPDATE user SET room_config=? WHERE username='luna'", '{"placements":[],"iso":null}')
+    before = backups(tmp_path)
+    upgraded = boot(db_path, monkeypatch)
+    assert revision(db_path) == head_of(upgraded)
+    assert sql(db_path, "SELECT room_config, room_designs FROM user WHERE username='luna'") == [('{"placements":[],"iso":null}', None)]
+    assert len(backups(tmp_path)) > len(before)

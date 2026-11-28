@@ -10,7 +10,8 @@ affected state owner and trace the user action through its callers. Preserve
 the separate timer provider, storage gateway, task-first refresh ordering,
 challenge/XP idempotence, home/visit boundaries and private desktop bridge.
 Read [the model spec](../../../docs/MODELS.md) for artwork changes. Runtime
-changes require the matching EXE and update manifest under the repository rules.
+changes require a verified local EXE and update manifest under the repository rules.
+These outputs are ignored; CI publishes them to GitHub Releases after main checks pass.
 
 ## Shared workflow
 

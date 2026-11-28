@@ -1,9 +1,14 @@
+import { furnitureFacingRotation } from "./furnitureFacing";
 // The isometric room's decoration model: a resizable W×D tile floor and
 // items placed ON the grid as { id, item, gx, gy, tint? } (tile coordinates,
 // half-tile snapping). Pure data + functions; projection math lives in
 // lib/iso.js and the artwork in the components/Iso*Items modules.
 
+import { cleanShelfDecor } from "./shelfDecor";
+import { cleanFurnitureColors } from './furnitureColors';
+import { bedDimensions, cleanFurnitureDimensions, RESIZABLE_FURNITURE } from './furnitureDimensions';
 import { createIsoPresets } from "./isoPresets";
+import { cleanPetTraits, newPetTraits } from "./pets";
 import {
   ISO_ENV_KEYS,
   ISO_ITEMS,
@@ -60,10 +65,10 @@ const TINT_RE = /^#[0-9a-f]{6}$/i;
 
 /** Is `placement`'s centre inside `other`'s footprint? */
 function centreOver(placement, other) {
-  const f = footOf(placement.item, placement.rot);
+  const f = footOf(placement);
   const cx = placement.gx + f[0] / 2;
   const cy = placement.gy + f[1] / 2;
-  const of = footOf(other.item, other.rot);
+  const of = footOf(other);
   return cx >= other.gx && cx <= other.gx + of[0] && cy >= other.gy && cy <= other.gy + of[1];
 }
 
@@ -118,7 +123,7 @@ export function freeSeatSpot(placements, item = "resident") {
     if (s && !s.soft) occupied.add(s.placement.id);
   }
   const centreOn = (p) => {
-    const of = footOf(p.item, p.rot);
+    const of = footOf(p);
     return { gx: p.gx + (of[0] - foot[0]) / 2, gy: p.gy + (of[1] - foot[1]) / 2 };
   };
   // Proper seats before lie-on furniture: the first cut took placement
@@ -153,8 +158,9 @@ export function freeSeatSpot(placements, item = "resident") {
  *     characters anywhere and they are just standing"). Standing is a spot
  *     you chose, not a walk — nobody moves until carried again.
  *
- * Still not the edit-mode drag rule (that one only refuses void tiles —
- * decorating is deliberate, overlap included).
+ * Decorate mode uses this same standing/seating rule for characters. Other
+ * furniture moves use moveIsoPlacements so rugs and surface props keep their
+ * intentional layering without introducing new solid intersections.
  */
 export function personaCanSit(gx, gy, layout, placements, selfId) {
   const foot = footOf("resident", 0);
@@ -172,7 +178,7 @@ export function personaCanSit(gx, gy, layout, placements, selfId) {
   return !others.some((o) => {
     const it = ISO_ITEMS[o.item];
     if (!it || it.wall || it.persona || it.roamer || it.layer === -1) return false;
-    const of = footOf(o.item, o.rot);
+    const of = footOf(o);
     return (
       gx < o.gx + of[0] && o.gx < gx + foot[0] && gy < o.gy + of[1] && o.gy < gy + foot[1]
     );
@@ -192,7 +198,7 @@ export function petCanStand(gx, gy, layout, placements, selfId, item) {
     if (o.id === selfId) return false;
     const it = ISO_ITEMS[o.item];
     if (!it || it.wall || it.persona || it.roamer || it.layer === -1) return false;
-    const of = footOf(o.item, o.rot);
+    const of = footOf(o);
     return (
       gx < o.gx + of[0] && o.gx < gx + foot[0] && gy < o.gy + of[1] && o.gy < gy + foot[1]
     );
@@ -215,17 +221,30 @@ export function petCanStand(gx, gy, layout, placements, selfId, item) {
  * sofa scores lower than it and would sort behind whichever way it faced.
  */
 export function seatedPlacement(persona, seat) {
-  const sf = footOf(seat.placement.item, seat.placement.rot);
-  const pf = footOf(persona.item, persona.rot);
+  const sf = footOf(seat.placement);
+  const pf = footOf(persona);
   const seatRot = seat.placement.rot || 0;
-  const away = seatRot >= 2;
-  const shift = away ? -0.15 : 0.15;
-  const alongGx = seatRot % 2 === 1;
+  const seatFacing = furnitureFacingRotation(seat.placement.item, seatRot);
+  const away = seatFacing >= 2;
+  // Longer beds keep the unchanged human rig near the pillow end. Width
+  // still centres it; a larger mattress does not scale the character.
+  const extraDepth = seat.placement.item === 'bed' ? Math.max(0, bedDimensions(seat.placement).d - 2.8) / 2 : 0;
+  // The GLB office cushion is centred on its footprint. The older generic
+  // forward shift put the sitter visibly beside that cushion in rear views.
+  const seatShift = seat.placement.item === 'deskchair' ? 0 : .15;
+  const shift = (away ? -seatShift : seatShift) + (away ? extraDepth : -extraDepth);
+  const alongGx = seatFacing % 2 === 1;
+  // Shared soft ground preserves each sitter's chosen spot, not one centre.
   return {
-    gx: seat.placement.gx + sf[0] / 2 - pf[0] / 2 + (alongGx ? shift : 0),
-    gy: seat.placement.gy + sf[1] / 2 - pf[1] / 2 + (alongGx ? 0 : shift),
+    gx: seat.soft ? persona.gx : seat.placement.gx + sf[0] / 2 - pf[0] / 2 + (alongGx ? shift : 0),
+    gy: seat.soft ? persona.gy : seat.placement.gy + sf[1] / 2 - pf[1] / 2 + (alongGx ? 0 : shift),
     _seat: seat.height,
+    _seatId: seat.placement.id,
+    // A resident inherits the chair's grid transpose, not their old standing
+    // rotation. Soft ground has no directional backrest.
+    _seatRot: seat.soft ? 0 : seatRot,
     _lie: seat.lie,
+    ...(seat.lie && { _lieFacing: seatFacing, _lieRise: ISO_ITEMS[seat.placement.item].lieRise || 0, _lieLift: ISO_ITEMS[seat.placement.item].lieLift || 0 }),
     // The renderer needs the actual lie-on furniture for its foreground
     // bedding layer. This reference exists only on the resolved render copy;
     // stored placements remain the same small JSON objects as before.
@@ -242,7 +261,9 @@ export function seatedPlacement(persona, seat) {
     // their stored `rot` describes the textile, not where a floor-sitter is
     // looking. Keep those residents welcomingly front-facing.
     _facing: seat.soft ? "front" : away ? "back" : "front",
-    _depth: isoDepth(seat.placement) + (away ? -0.01 : 0.01),
+    // Lying figures rest above the support surface. Near headboards and the
+    // duvet have their own foreground cover; a whole chair cannot cover them.
+    _depth: seat.soft ? isoDepth(persona) : isoDepth(seat.placement) + (away && !seat.lie ? -0.01 : 0.01),
   };
 }
 
@@ -261,8 +282,8 @@ export function seatedPlacement(persona, seat) {
  * where there is no offset left to preserve.
  */
 export function stackedPlacement(placement, on) {
-  const sf = footOf(on.placement.item, on.placement.rot);
-  const pf = footOf(placement.item, placement.rot);
+  const sf = footOf(on.placement);
+  const pf = footOf(placement);
   const keep = (v, lo, span) =>
     span <= 0 ? lo + span / 2 : Math.min(Math.max(v, lo), lo + span);
   const gx = keep(placement.gx, on.placement.gx, sf[0] - pf[0]);
@@ -307,28 +328,14 @@ export function surfaceFor(placement, placements) {
 
 export const ISO_ITEM_KEYS = Object.keys(ISO_ITEMS);
 
-/** The placement's effective footprint: rot transposes it. */
-/**
- * Rotation is 0–3, quarter turns anticlockwise on the grid:
- *
- *   0 faces +gy (front-left)   1 faces +gx (front-right)
- *   2 faces −gy (back-right)   3 faces −gx (back-left)
- *
- * Only 0 and 1 come free. A screen mirror `scale(-1,1)` about the origin IS a
- * grid transpose, which is what turns 0 into 1 — but the half-turn to 2 is
- * `scale(-1,-1)`, i.e. the sprite upside down, so the away-facing pair needs
- * REAL back-view artwork. Items that ship it are marked `backView`; everything
- * else stays a two-way item and `rotationsFor` says so, which is what stops a
- * chair ever being drawn on its head.
- */
+/** Saved turns: 0 = south, 1 = east, 2 = north, 3 = west for +Z-front models.
+ * Odd turns transpose the footprint; rear turns use the GLB's actual geometry.
+ * Wall mounts and customized SVG actors keep their two supported orientations. */
 export const ROTATIONS = [0, 1, 2, 3];
 
-/** How many quarter turns this item actually has: 4 with a back view, else 2.
- *  Wall decor is always 2 — there rot picks WHICH WALL, not a facing. */
 export function rotationsFor(itemKey) {
   const item = ISO_ITEMS[itemKey];
-  if (!item || item.wall) return 2;
-  return item.backView ? 4 : 2;
+  return !item || item.wall || item.persona || item.roamer ? 2 : 4;
 }
 
 /** Coerce any stored rot into one this item can actually be drawn in. */
@@ -343,9 +350,13 @@ export const nextRot = (itemKey, rot = 0) =>
 
 /** Footprint for a rotation. Odd turns transpose it; a half turn doesn't
  *  change which tiles are covered, only which way the thing looks. */
-export const footOf = (itemKey, rot = 0) => {
-  const f = ISO_ITEMS[itemKey]?.foot || [1, 1];
-  return rot % 2 ? [f[1], f[0]] : f;
+export const footOf = (itemOrPlacement, rot) => {
+  const placement = typeof itemOrPlacement === 'object' ? itemOrPlacement : null;
+  const itemKey = placement ? placement.item : itemOrPlacement;
+  const dimensions = placement && cleanFurnitureDimensions(itemKey, placement.dimensions);
+  const f = dimensions ? [dimensions.w, dimensions.d] : ISO_ITEMS[itemKey]?.foot || [1, 1];
+  const rotation = rot ?? placement?.rot ?? 0;
+  return rotation % 2 ? [f[1], f[0]] : f;
 };
 
 /** Half-tile snapping: fine enough to feel free, aligned enough to feel tidy. */
@@ -591,10 +602,12 @@ export function wallSegment(side, size) {
 
 /** Bounds/wall clamp only — mask validity is the caller's job (drags simply
  *  refuse to enter void tiles; validation relocates or drops). */
-export function clampIsoPlacement(itemKey, gx, gy, size, rot = 0) {
+export function clampIsoPlacement(itemOrPlacement, gx, gy, size, rot) {
+  const itemKey = typeof itemOrPlacement === 'object' ? itemOrPlacement.item : itemOrPlacement;
+  rot ??= typeof itemOrPlacement === 'object' ? itemOrPlacement.rot || 0 : 0;
   const item = ISO_ITEMS[itemKey];
   if (!item) return { gx, gy };
-  const f = footOf(itemKey, rot);
+  const f = footOf(itemOrPlacement, rot);
   if (item.wall) {
     // Wall decor is two-way by definition — rot picks the wall, and an odd
     // value is the left one. (rotationsFor keeps 2/3 off wall items, but this
@@ -615,14 +628,267 @@ export function clampIsoPlacement(itemKey, gx, gy, size, rot = 0) {
 /** Nearest half-snapped spot whose footprint is fully on floor, or null. */
 /** Do two placements' footprints overlap on the floor? */
 export function footprintsOverlap(a, b) {
-  const af = footOf(a.item, a.rot);
-  const bf = footOf(b.item, b.rot);
+  const af = footOf(a);
+  const bf = footOf(b);
   return (
     a.gx < b.gx + bf[0] &&
     b.gx < a.gx + af[0] &&
     a.gy < b.gy + bf[1] &&
     b.gy < a.gy + af[1]
   );
+}
+
+function overlapArea(a, b) {
+  const af = footOf(a), bf = footOf(b);
+  return Math.max(0, Math.min(a.gx + af[0], b.gx + bf[0]) - Math.max(a.gx, b.gx)) *
+    Math.max(0, Math.min(a.gy + af[1], b.gy + bf[1]) - Math.max(a.gy, b.gy));
+}
+
+// Props collide where they actually sit on a top. The stacking depth-sort
+// nudge is paint-only; it must not create a new floor-space intersection.
+function collisionPlacement(placement, placements) {
+  const on = surfaceFor(placement, placements);
+  if (!on) return placement;
+  const at = stackedPlacement(placement, on);
+  return { ...placement, gx: at.gx, gy: at.gy - 0.1 };
+}
+
+/** Report new solid intersections in a complete draft. Existing authored
+ * overlaps may remain; rugs, wall mounts and real supports are intentional. */
+export function isoPlacementConflicts(before, after) {
+  const old = new Map(before.map(p => [p.id, collisionPlacement(p, before)]));
+  const placed = after.map(p => collisionPlacement(p, after));
+  const supports = new Map(after.map(p => [p.id, surfaceFor(p, after)?.placement.id || seatFor(p, after)?.placement.id]));
+  const conflicts = [];
+  for (let i = 0; i < placed.length; i++) for (let j = i + 1; j < placed.length; j++) {
+    const a = placed[i], b = placed[j], ai = ISO_ITEMS[a.item], bi = ISO_ITEMS[b.item];
+    if (!ai || !bi || ai.wall || bi.wall || (ai.layer || 0) < 0 || (bi.layer || 0) < 0) continue;
+    if (supports.get(a.id) === b.id || supports.get(b.id) === a.id) continue;
+    const previous = old.has(a.id) && old.has(b.id) ? overlapArea(old.get(a.id), old.get(b.id)) : 0;
+    if (overlapArea(a, b) > previous + 1e-8) conflicts.push([a, b]);
+  }
+  return conflicts;
+}
+
+export function placementFloorFree(p, layout) {
+  if (!ISO_ITEMS[p.item]?.wall) return footprintFree(p.gx, p.gy, footOf(p), layout);
+  const at = clampIsoPlacement(p, p.gx, p.gy, layout);
+  return at.gx === p.gx && at.gy === p.gy;
+}
+
+export function roomDraftError(before, after) {
+  const stranded = after.placements.find(p => !placementFloorFree(p, after));
+  if (stranded) return `Move ${ISO_ITEMS[stranded.item].label} onto clear floor before saving.`;
+  const conflict = isoPlacementConflicts(before.placements, after.placements)[0];
+  return conflict ? `${ISO_ITEMS[conflict[0].item].label} overlaps ${ISO_ITEMS[conflict[1].item].label} — move one before saving.` : null;
+}
+
+/** Preview a turn even across furniture; final Save checks intersections. Preserve the
+ * existing nearest-clear-floor fallback when an irregular floor forces a move. */
+function fitIsoRotation(placements, id, direction, size) {
+  const next = previewIsoRotation(placements, id, direction, size);
+  if (!next) return null;
+  const support = placements.find(p => p.id === id), turned = next.find(p => p.id === id);
+  if (ISO_ITEMS[support.item].wall || footprintFree(turned.gx, turned.gy, footOf(turned), size)) return next;
+  const attached = supportedItems(placements, support);
+  const others = placements.filter(p => p.id !== id && !attached.has(p.id));
+  const spot = findFreeSpot(support, turned.rot || 0, size, turned.gx, turned.gy, others);
+  return spot ? replaceFurniturePlacement(placements, support, { ...turned, ...spot }) : null;
+}
+
+/** Placement outside a draft still refuses new solid intersections. */
+export function rotateIsoPlacements(placements, id, direction, size) {
+  const next = fitIsoRotation(placements, id, direction, size);
+  return next && !isoPlacementConflicts(placements, next).length ? next : null;
+}
+
+export function previewIsoRotation(placements, id, direction, size) {
+  const support = placements.find(p => p.id === id);
+  if (!support) return null;
+  const rot = normalizeRot(support.item, (support.rot || 0) + (direction < 0 ? -1 : 1));
+  const { rot: _old, ...rest } = support;
+  const turned = { ...rest, ...(rot && { rot }), ...clampIsoPlacement(support, support.gx, support.gy, size, rot) };
+  return !ISO_ITEMS[support.item].wall && (ISO_ITEMS[support.item].layer || 0) >= 0
+    ? replaceFurniturePlacement(placements, support, turned)
+    : placements.map(p => p.id === id ? turned : p);
+}
+
+/** Geometry-only previews may intersect objects or floor cut-outs. Place
+ * validates the complete carried group before it enters room history. */
+export function previewIsoMove(placements, id, gx, gy, size) {
+  const original = placements.find(p => p.id === id);
+  if (!original || !Number.isFinite(gx) || !Number.isFinite(gy)) return null;
+  const at = clampIsoPlacement(original, gx, gy, size);
+  if (original.gx === at.gx && original.gy === at.gy) return placements;
+  return replaceFurniturePlacement(placements, original, { ...original, ...at });
+}
+
+export function previewIsoResize(placements, id, value, origin) {
+  const support = placements.find(p => p.id === id);
+  if (!support || !RESIZABLE_FURNITURE[support.item]) return null;
+  const dimensions = cleanFurnitureDimensions(support.item, value);
+  if (value != null && !dimensions) return null;
+  if (origin && (!Number.isFinite(origin.gx) || !Number.isFinite(origin.gy))) return null;
+  const old = cleanFurnitureDimensions(support.item, support.dimensions);
+  if ((dimensions ? old?.w === dimensions.w && old?.d === dimensions.d : !support.dimensions)
+    && (origin?.gx ?? support.gx) === support.gx && (origin?.gy ?? support.gy) === support.gy) return placements;
+  const { dimensions: _old, ...rest } = support;
+  return replaceFurniturePlacement(placements, support, { ...rest, ...(origin || {}), ...(dimensions && { dimensions }) });
+}
+
+/** A supported prop must not acquire more overhang when its parent shrinks. */
+export function furniturePlacementError(before, after) {
+  const error = roomDraftError(before, after);
+  if (error) return error.replace('before saving', 'before placing');
+  for (const support of before.placements) {
+    const next = after.placements.find(p => p.id === support.id);
+    if (!next) continue;
+    const oldFoot = footOf(support), foot = footOf(next);
+    for (const [id, attachment] of supportedItems(before.placements, support)) {
+      if (!attachment.at) continue;
+      const p = before.placements.find(p => p.id === id), moved = after.placements.find(p => p.id === id);
+      if (!moved) continue;
+      const oldPropFoot = footOf(p), propFoot = footOf(moved);
+      if (propFoot.some((span, axis) => Math.max(0, span - foot[axis]) > Math.max(0, oldPropFoot[axis] - oldFoot[axis]) + 1e-8))
+        return `Leave enough space for ${ISO_ITEMS[p.item].label} on ${ISO_ITEMS[support.item].label}.`;
+    }
+  }
+  return null;
+}
+
+/** A move is a preview until release. Existing overlaps may improve, while
+ * new intersections are refused. Flat rugs, wall mounts and tabletop props
+ * retain their intentional layering rather than behaving like solid cabinets. */
+export function moveIsoPlacements(placements, id, gx, gy, size) {
+  const original = placements.find(p => p.id === id), item = ISO_ITEMS[original?.item];
+  if (!item || !Number.isFinite(gx) || !Number.isFinite(gy)) return null;
+  if (original.gx === gx && original.gy === gy) return placements;
+  const moved = { ...original, gx, gy }, foot = footOf(moved);
+  const at = clampIsoPlacement(moved, gx, gy, size);
+  if (at.gx !== gx || at.gy !== gy) return null;
+  if (!item.wall && !footprintFree(gx, gy, foot, size)) return null;
+  if (item.persona) return personaCanSit(gx, gy, size, placements, id)
+    ? placements.map(p => p.id === id ? moved : p) : null;
+  const attached = supportedItems(placements, original);
+  const next = replaceFurniturePlacement(placements, original, moved);
+  const surface = surfaceFor(moved, next);
+  if ((item.layer || 0) < 0) return next;
+  if (placements.some(p => {
+    const other = ISO_ITEMS[p.item];
+    if (p.id === id || attached.has(p.id) || !other || (other.layer || 0) < 0 || !!other.wall !== !!item.wall) return false;
+    if (surface && (p.id === surface.placement.id || !other.stacks)) return false;
+    return overlapArea(moved, p) > overlapArea(original, p) + 1e-8;
+  })) return null;
+  return !isoPlacementConflicts(placements, next).length ? next : null;
+}
+
+/** Copies furniture customization and size, giving it a new identity and a
+ * clear nearby footprint. Characters and pets keep their own identity. */
+export function duplicateIsoPlacement(layout, id) {
+  const source = layout.placements.find(p => p.id === id), item = ISO_ITEMS[source?.item];
+  if (!item || item.unique || item.persona || item.roamer || layout.placements.length >= ISO_MAX_ITEMS) return null;
+  let at;
+  if (item.wall) {
+    const horizontal = (source.rot || 0) % 2 === 0;
+    const length = horizontal ? layout.w : layout.d;
+    for (let n = 0; n <= length * 2; n++) {
+      const candidate = { ...source, ...(horizontal ? { gx: n / 2 } : { gy: n / 2 }) };
+      const clamp = clampIsoPlacement(candidate, candidate.gx, candidate.gy, layout);
+      if (clamp.gx !== candidate.gx || clamp.gy !== candidate.gy) continue;
+      if (layout.placements.some(p => ISO_ITEMS[p.item]?.wall && footprintsOverlap(candidate, p))) continue;
+      if (!at || Math.hypot(candidate.gx - source.gx, candidate.gy - source.gy) < Math.hypot(at.gx - source.gx, at.gy - source.gy)) at = candidate;
+    }
+  } else {
+    at = findFreeSpot(source, source.rot || 0, layout, source.gx + .5, source.gy + .5, layout.placements);
+  }
+  return at ? { ...source, gx: at.gx, gy: at.gy, id: makeId() } : null;
+}
+
+/** Resize one piece, keeping its colours and supported items. Added floor must be
+ * clear; pre-existing intentional overlap may shrink but cannot grow. */
+export function resizeIsoPlacements(placements, id, value, size, origin) {
+  const support = placements.find(p => p.id === id);
+  if (!support || !RESIZABLE_FURNITURE[support.item]) return null;
+  const dimensions = cleanFurnitureDimensions(support.item, value);
+  if (value != null && !dimensions) return null;
+  if (origin != null && (!Number.isFinite(origin.gx) || !Number.isFinite(origin.gy))) return null;
+  const gx = origin?.gx ?? support.gx, gy = origin?.gy ?? support.gy;
+  const old = cleanFurnitureDimensions(support.item, support.dimensions);
+  if ((dimensions ? old?.w === dimensions.w && old?.d === dimensions.d : !support.dimensions)
+    && gx === support.gx && gy === support.gy) return placements;
+  const { dimensions: _previous, ...rest } = support;
+  const resized = { ...rest, gx, gy, ...(dimensions && { dimensions }) };
+  const foot = footOf(resized);
+  if (!footprintFree(gx, gy, foot, size)) return null;
+  if (ISO_ITEMS[support.item].wall) {
+    const at = clampIsoPlacement(resized, gx, gy, size);
+    if (at.gx !== gx || at.gy !== gy) return null;
+  }
+  const attachments = supportedItems(placements, support);
+  const oldFoot = footOf(support);
+  // A rotated monitor can need more depth than the minimum desktop. Keep
+  // physical equipment intact and refuse any newly increased overhang.
+  for (const p of placements) {
+    if (!attachments.get(p.id)?.at) continue;
+    const pf = footOf(p);
+    if (pf.some((span, axis) => Math.max(0, span - foot[axis]) > Math.max(0, span - oldFoot[axis]) + 1e-8)) return null;
+  }
+  const occupants = new Set(attachments.keys());
+  if (placements.some(p => {
+    const item = ISO_ITEMS[p.item];
+    if (p.id === id || occupants.has(p.id) || !item || (item.layer || 0) < 0) return false;
+    if (!!item.wall !== !!ISO_ITEMS[support.item].wall) return false;
+    return overlapArea(resized, p) > overlapArea(support, p) + 1e-8;
+  })) return null;
+  const next = replaceFurniturePlacement(placements, support, resized);
+  return !isoPlacementConflicts(placements, next).length ? next : null;
+}
+
+function supportedItems(placements, support) {
+  const attached = new Map();
+  for (const p of placements) {
+    if (p.id === support.id) continue;
+    const seat = seatFor(p, placements);
+    if (seat?.placement.id === support.id) attached.set(p.id, { seat });
+    const on = surfaceFor(p, placements);
+    if (on?.placement.id === support.id) attached.set(p.id, { at: stackedPlacement(p, on) });
+  }
+  return attached;
+}
+
+// The saved transpose/rear transforms are their own inverses. Coordinates
+// here use the support's top-left origin, unlike centred authoring geometry.
+export function orientSupportPoint(x, y, w, d, rot) {
+  const sign = rot >= 2 ? -1 : 1;
+  return rot % 2 ? [sign * (y - d / 2) + d / 2, sign * (x - w / 2) + w / 2]
+    : [sign * (x - w / 2) + w / 2, sign * (y - d / 2) + d / 2];
+}
+
+/** Keep occupants and independently sized desktop props with their support.
+ * Props retain local offsets and clamp onto a smaller top; they never scale. */
+export function replaceFurniturePlacement(placements, support, replacement) {
+  const occupants = supportedItems(placements, support), foot = footOf(replacement), oldFoot = footOf(support);
+  const [width, depth] = footOf(replacement, 0);
+  return placements.map(p => {
+    if (p.id === support.id) return replacement;
+    const attachment = occupants.get(p.id);
+    if (!attachment) return p;
+    const pf = footOf(p);
+    if (attachment.seat && !attachment.seat.soft) return { ...p, gx: snapHalf(replacement.gx + (foot[0] - pf[0]) / 2), gy: snapHalf(replacement.gy + (foot[1] - pf[1]) / 2) };
+    const oldRot = support.rot || 0, newRot = replacement.rot || 0;
+    const at = attachment.at || p;
+    const [x, y] = orientSupportPoint(at.gx - support.gx + pf[0] / 2,
+      at.gy - support.gy + pf[1] / 2, oldFoot[0], oldFoot[1], oldRot);
+    const relativeFoot = footOf(p, (p.rot || 0) ^ oldRot);
+    const keep = (v, span, part) => part >= span ? span / 2 : Math.min(Math.max(v, part / 2), span - part / 2);
+    // Floor sitters need only their centre over the rug; keep edge positions.
+    const [gx, gy] = orientSupportPoint(attachment.seat?.soft ? x : keep(x, width, relativeFoot[0]),
+      attachment.seat?.soft ? y : keep(y, depth, relativeFoot[1]), width, depth, newRot);
+    const rot = normalizeRot(p.item, (p.rot || 0) ^ oldRot ^ newRot);
+    const movedFoot = footOf(p, rot), { rot: _old, ...rest } = p;
+    return { ...rest, ...(rot && { rot }), gx: snapHalf(replacement.gx + gx - movedFoot[0] / 2),
+      gy: snapHalf(replacement.gy + gy - movedFoot[1] / 2) };
+  });
 }
 
 /** Is this a piece a new arrival shouldn't be dropped on top of? Flat things
@@ -635,16 +901,16 @@ export function blocksSpawn(itemKey) {
 }
 
 /** On floor AND clear of what's already standing there. */
-export function spotIsClear(gx, gy, itemKey, rot, size, placements) {
-  if (!footprintFree(gx, gy, footOf(itemKey, rot), size)) return false;
-  const me = { item: itemKey, rot, gx, gy };
+export function spotIsClear(gx, gy, itemOrPlacement, rot, size, placements) {
+  if (!footprintFree(gx, gy, footOf(itemOrPlacement, rot), size)) return false;
+  const me = { ...(typeof itemOrPlacement === 'object' ? itemOrPlacement : { item: itemOrPlacement }), rot, gx, gy };
   return !placements.some((p) => blocksSpawn(p.item) && footprintsOverlap(me, p));
 }
 
 /** Nearest half-snapped spot to (nearGx, nearGy) this piece fits in. Pass
  *  `placements` to also require it be clear of the furniture already there. */
-export function findFreeSpot(itemKey, rot, size, nearGx, nearGy, placements = null) {
-  const f = footOf(itemKey, rot);
+export function findFreeSpot(itemOrPlacement, rot, size, nearGx, nearGy, placements = null) {
+  const f = footOf(itemOrPlacement, rot);
   let best = null;
   let bestDist = Infinity;
   for (let x = 0; x <= (size.w - f[0]) * 2; x++) {
@@ -652,7 +918,7 @@ export function findFreeSpot(itemKey, rot, size, nearGx, nearGy, placements = nu
       const gx = x / 2;
       const gy = y / 2;
       const ok = placements
-        ? spotIsClear(gx, gy, itemKey, rot, size, placements)
+        ? spotIsClear(gx, gy, itemOrPlacement, rot, size, placements)
         : footprintFree(gx, gy, f, size);
       if (!ok) continue;
       const dist = (gx - nearGx) ** 2 + (gy - nearGy) ** 2;
@@ -706,7 +972,7 @@ export function cutsToMask(cuts, w, d) {
 
 /** A placement's painter's depth: its footprint's FRONT corner. */
 export function isoDepth(p) {
-  const f = footOf(p.item, p.rot);
+  const f = footOf(p);
   return p.gx + f[0] + p.gy + f[1];
 }
 
@@ -796,7 +1062,7 @@ export function occupiedIsoFootprints(placements = [], size = {}) {
   return placements.flatMap((placement, index) => {
     const item = ISO_ITEMS[placement.item];
     if (!item || item.wall) return [];
-    const [fw, fd] = footOf(placement.item, placement.rot);
+    const [fw, fd] = footOf(placement);
     const x0 = Math.max(0, Math.floor(placement.gx));
     const y0 = Math.max(0, Math.floor(placement.gy));
     const x1 = Math.min(maxX, Math.ceil(placement.gx + fw));
@@ -872,7 +1138,14 @@ export function newIsoPlacement(itemKey, existing = [], size = DEFAULT_ISO_SIZE)
     if (!spot) return null; // the drawn shape has no room for this piece
     ({ gx, gy } = spot);
   }
-  return { id: makeId(), item: itemKey, gx: snapHalf(gx), gy: snapHalf(gy) };
+  // A new couch joins the room's existing upholstery by default. This is
+  // creation-only: recolouring one item never rewrites an existing layout.
+  const couch = ["sofa", "armchair"].includes(itemKey);
+  const peer = couch && (existing.find(p => p.item === "sofa") || existing.find(p => p.item === "armchair"));
+  const tint = peer?.tint && TINT_RE.test(peer.tint) ? peer.tint : undefined;
+  return { id: makeId(), item: itemKey, gx: snapHalf(gx), gy: snapHalf(gy),
+    ...(tint && { tint }),
+    ...(item.roamer && newPetTraits()) };
 }
 
 /** Coerce anything (old saves, server data, garbage) into a valid iso layout,
@@ -930,9 +1203,8 @@ export function validateIsoLayout(raw) {
     while (seen.has(id)) id = makeId();
     seen.add(id);
     const tint = typeof p.tint === "string" && TINT_RE.test(p.tint) ? p.tint : undefined;
-    // normalizeRot folds a half turn back to a facing this item can actually
-    // be DRAWN in — a saved rot 2 on something with no back view would
-    // otherwise render upside down. `true` is a legacy shape for rot 1.
+    // Complete ground GLBs preserve all four saved values. Wall mounts and
+    // SVG actors keep their supported pair; `true` is legacy rot 1.
     let rot = normalizeRot(p.item, p.rot === true ? 1 : p.rot);
     // Saved presets from before layout v2 placed every back-wall desk chair
     // at rot 0. That puts its backrest between the resident and a screen
@@ -957,11 +1229,11 @@ export function validateIsoLayout(raw) {
     // Wall decor needs a full-height wall to hang on — outdoors, on a
     // low rail, or when the user turned the walls off, there isn't one.
     if (ISO_ITEMS[p.item].wall && !envHasWalls(env, walls)) continue;
-    let { gx, gy } = clampIsoPlacement(p.item, snapHalf(p.gx), snapHalf(p.gy), size, rot);
+    let { gx, gy } = clampIsoPlacement(p, snapHalf(p.gx), snapHalf(p.gy), size, rot);
     // An item over void tiles is relocated to the nearest floor spot, or
     // dropped if the drawn shape has no room for it at all.
-    if (!ISO_ITEMS[p.item].wall && !footprintFree(gx, gy, footOf(p.item, rot), size)) {
-      const spot = findFreeSpot(p.item, rot, size, gx, gy);
+    if (!ISO_ITEMS[p.item].wall && !footprintFree(gx, gy, footOf(p, rot), size)) {
+      const spot = findFreeSpot(p, rot, size, gx, gy);
       if (!spot) continue;
       ({ gx, gy } = spot);
     }
@@ -987,16 +1259,21 @@ export function validateIsoLayout(raw) {
     // The look (coat pattern / breed) follows the temper contract exactly:
     // pets only, per-species whitelist, default stored implicitly.
     const look = isStorableLook(p.item, p.look) ? p.look : undefined;
+    const dimensions = cleanFurnitureDimensions(p.item, p.dimensions);
     clean.push({
       id,
       item: p.item,
       gx,
       gy,
       ...(rot && { rot }),
+      ...(dimensions && { dimensions }),
       ...(tint && { tint }),
+      ...(cleanShelfDecor(p.item, p.decor) && { decor: cleanShelfDecor(p.item, p.decor) }),
+      ...(cleanFurnitureColors(p.item, p.colors) && { colors: cleanFurnitureColors(p.item, p.colors) }),
       ...(name && { name }),
       ...(temper && { temper }),
       ...(look && { look }),
+      ...(ISO_ITEMS[p.item].roamer && cleanPetTraits(p)),
       ...(ISO_ITEMS[p.item].toggleable && p.off === true && { off: true }),
     });
     if (clean.length >= ISO_MAX_ITEMS) break;

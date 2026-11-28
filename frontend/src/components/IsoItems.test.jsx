@@ -186,6 +186,46 @@ describe("the isometric catalog and its artwork agree", () => {
     expect(container.querySelector('[data-seasonal-part="bark"]')?.getAttribute("style")).toContain("--tint");
   });
 
+  it("constructs kitchen props from distinct believable materials", () => {
+    const expected = {
+      fridge: "gasketed-enamel",
+      kettle: "brushed-metal",
+      pot: "riveted-metal",
+      teapot: "thrown-ceramic",
+      fruitbowl: "ceramic-bowl",
+      bread: "bread-and-board",
+      cake: "layered-cake",
+    };
+    for (const [key, material] of Object.entries(expected)) {
+      const Sprite = ISO_SPRITES[key];
+      const { container } = draw(<Sprite />);
+      expect(
+        container.querySelector(`[data-kitchen-material="${material}"]`),
+        `${key} lacks ${material} construction`
+      ).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it("terminates freestanding and suspended parts in visible supports", () => {
+    const expectations = {
+      railing: ["lower-rail", "handrail"],
+      desklamp: ["shade-hinge"],
+      hangplant: ["hanger", "pot", "soil", "pot-rim"],
+      flowers: ["soil-patch", "grass-overlap"],
+    };
+
+    for (const [key, parts] of Object.entries(expectations)) {
+      const Sprite = ISO_SPRITES[key];
+      const { container } = draw(<Sprite />);
+      expect(container.querySelector("[data-contact-structure]"), `${key} lacks a contact structure`).toBeTruthy();
+      for (const part of parts) {
+        expect(container.querySelector(`[data-contact-part="${part}"]`), `${key} lacks ${part}`).toBeTruthy();
+      }
+      cleanup();
+    }
+  });
+
   it.each(ISO_ITEM_KEYS)("%s renders in every facing without throwing", (key) => {
     // The scene has no per-sprite error handling — one throw in here used to
     // take the entire app down (there's a boundary now, but a blank room is
@@ -206,6 +246,22 @@ describe("the isometric catalog and its artwork agree", () => {
     expect(container.querySelector(".animate-flicker")).toBeTruthy();
     rerender(<svg><Sprite back /></svg>);
     expect(container.querySelector(".animate-flicker")).toBeNull();
+  });
+
+  it.each([false, true])("removes only the desk's integrated laptop when another computer equips it (back=%s)", (back) => {
+    const Desk = ISO_SPRITES.desk;
+    const { container, rerender } = draw(<Desk back={back} />);
+    const classic = container.querySelector("svg").cloneNode(true);
+    const integratedLaptop = classic.querySelector('[data-desk-part="integrated-laptop"]');
+    expect(integratedLaptop).toBeTruthy();
+    expect(integratedLaptop.querySelectorAll("polygon").length).toBeGreaterThan(0);
+    integratedLaptop.remove();
+
+    rerender(<svg><Desk back={back} showLaptop={false} /></svg>);
+    expect(container.querySelector('[data-desk-part="integrated-laptop"]')).toBeNull();
+    // Support panels, drawers, worktop and grain keep precisely their existing
+    // geometry: equipping the surface changes the equipment, not the desk.
+    expect(container.querySelector("svg").innerHTML).toBe(classic.innerHTML);
   });
 
   it("renders every colourway of every item that has them", () => {
@@ -484,6 +540,15 @@ describe("the isometric catalog and its artwork agree", () => {
         rerender(<svg><Resident {...props} /></svg>);
         expect(container.querySelector('[data-arm-pose="lap"]')).toBeNull();
       }
+    });
+
+    it.each(["front", "side", "back"])("picking up from any activity owns the complete %s pose", (facing) => {
+      const { container } = draw(<Resident held seated lying moving activity="focus" facing={facing} />);
+      expect(container.querySelector('[data-resident-pose="held"]')).not.toBeNull();
+      expect(container.querySelectorAll('[data-held-leg]')).toHaveLength(2);
+      expect(container.querySelectorAll('[data-leg-shin]')).toHaveLength(2);
+      expect(container.querySelectorAll('.resident-held')).toHaveLength(1);
+      expect(container.querySelector('[data-seat-pose], .held-dangle, .body-breathe, .resident-type, .walk-bob, .leg-stride-a, .gesture-look, .gesture-yawn, .gesture-stretch, .gesture-rub')).toBeNull();
     });
 
     it.each(

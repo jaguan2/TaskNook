@@ -7,20 +7,31 @@ covers setup, desktop builds and user-facing features.
 
 ## Engineering workflow
 
+- [Codebase guide](CODEBASE_GUIDE.md): state owners, model data flow, file responsibilities and comment conventions.
+- [Maintenance](MAINTENANCE.md): stability checks, image lifetimes and file-retention policy.
+
 - [Agent skills](../.agents/SKILLS.md): installed pstack/Thermos workflows,
   structural self-review, verification and pinned GitHub source updates.
 
 ## Design and artwork
 
+- [Live room model integration](ROOM_MODEL_INTEGRATION.md): 179 GLB-backed game
+  props, preserved customized actors, rendering, packaging and verification.
+- [Furniture directions and room layouts](ROOM_LAYOUT_DIRECTIONS.md): four saved facings, room composition, matching upholstery and the full layout audit.
+- [Personal-room composition](ROOM_LAYOUT_COMPOSITION.md): independent layout review, compact furniture groups and completed coverage for every preset.
 - [Design rules](DESIGN.md): composition, controls, motion and widget behavior.
 - [Model spec](MODELS.md): current sprite, character and material contracts.
 - [Artwork workflow](CONTRIBUTING_ART.md): catalog fixtures and visual review.
+- [Artwork references](ART_REVIEW.md): supplied style photographs and reusable design cues.
 - [Modeling roadmap](MODELING_ROADMAP.md): per-item work still to consider.
-- [Catalog review](MODEL-REVIEW.md), [reference comparison](ART_REVIEW.md) and
-  [furniture observations](REFERENCE_ASSETS.md): art findings and design context.
+- [Catalog migration tracker](CATALOG_3D_MIGRATION.md): section-by-section export
+  coverage for the full catalog.
+- [Catalog modelling approach](CATALOG_3D_APPROACH.md): construction, review,
+  source ownership and cleanup policy.
+- [Character and pet review](CHARACTER_PET_REVIEW.md): growth stages, preserved
+  SVG proportions, compact 3D residents, organized files and stability results.
 - [Screenshots](screenshots/README.md): the app and current character examples.
-- [Model comparison captures](model-review/README.md): reviewed snapshots;
-  older contact sheets retain the proportions documented in their notes.
+- [Model comparison captures](model-review/README.md): current models, contacts and customized actors.
 
 ## Features
 
@@ -30,15 +41,5 @@ covers setup, desktop builds and user-facing features.
 
 ## Historical records
 
-These records retain decisions and review evidence from their dates. Their
-test totals, build IDs, repository state and remaining-opportunity lists are
-snapshots; verify a finding against current code before starting work.
-
-- [September functionality review](archive/REVIEW-2026-09-20.md).
-- [October character and common-room handoff](archive/HANDOFF-2026-10-06.md).
-- [October stability review](archive/STABILITY-REVIEW-2026-10-06.md).
-- [October code-quality review](archive/QUALITY-REVIEW-2026-10-09.md).
-- [October codebase improvements](CODEBASE-REVIEW-2026-10-09.md): 2D furniture,
-  decoration controls, saved outfits and durable-write feedback.
-- [August renderer evaluation](archive/RENDERER-EVALUATION-2026-08-19.md).
+- [Retained review history](archive/README.md): persistence, performance and design reasoning from earlier passes. These are dated snapshots; check findings against current source before acting.
 - [Changelog](CHANGELOG.md): dated project history.

@@ -7,6 +7,11 @@ page gives you the coordinate system, the entry format, and the review loop.
 
 ## The loop
 
+Furniture now follows the [GLB authoring and live-game review loop](ROOM_MODEL_INTEGRATION.md).
+The SVG workflow here remains the character/pet workflow and a way to inspect
+the earlier furniture drawings used for fallback/comparison. Review current
+furniture in the actual app and the standalone model workshop.
+
 Profile → Looks offers standing, seated and back previews of every complete
 outfit before applying it. Switching preview views does not change the
 character; applying a look preserves the current skin tone, eye color and eye
@@ -167,3 +172,20 @@ omits its behind-body `length` only in an unhatted rear view. This prevents
 the torso from cutting through hair that should lie over the back. Keep the
 full rear silhouette inside the head group so recolours and gestures stay
 attached. Hatted views still use the separate length under the hat.
+## Focused pet and resident review
+
+For the complete wardrobe fit sample, run `npm.cmd run qa:wardrobe` from
+`prototypes/furniture/`. It renders every clothing/hair option at compact and
+broad body sizes, front/profile/rear and two seated poses, plus every cut with
+a beanie/headphones. Browser geometry checks guard the curly/afro face openings;
+inspect the generated images as well. See the [coverage and 3D fitting notes](WARDROBE_FIT_REVIEW.md).
+Coily styles use `compactUnderHat` to compress their crown beneath replacing
+headwear; long falls remain unconstrained below the hat.
+
+After installing the frontend and standalone workshop dependencies, run
+`npm.cmd run qa:source-art` from `prototypes/furniture/`. It regenerates the
+production art and checks all three pet growth stages, body forms and five poses
+for clipping and age proportions. It writes focused pet/resident PNG sheets and
+JSON evidence under ignored `build/skill-verification/character-pet-review/`.
+Use `FURNITURE_BROWSER_CHANNEL=chrome` to select installed Chrome. Inspect the
+actual images as well as the numeric checks; those checks cannot approve art.

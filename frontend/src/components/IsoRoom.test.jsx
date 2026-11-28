@@ -8,11 +8,108 @@ import { cleanup, fireEvent, render } from "@testing-library/react";
 import IsoRoom from "./IsoRoom";
 import { WALL_H, project } from "../lib/iso";
 import { npcActivity, resolveVisitRoom } from "../lib/visiting";
+import { footOf } from "../lib/isoRoom";
+import { furnitureFacingRotation } from "../lib/furnitureFacing";
 import { validateCharacter } from "../lib/profile";
+import { levelFor } from "../lib/friendship";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+it('keeps furniture customization inside Decorate mode, including after leaving a selected item', () => {
+  const onTintItem = vi.fn(), onDecorItem = vi.fn(), onMoveItem = vi.fn(), onResizeItem = vi.fn();
+  const props = { size: { w: 8, d: 8 }, placements: [{ id: 'shelf', item: 'bookshelf', gx: 2, gy: 2 }],
+    onTintItem, onDecorItem, onMoveItem, onResizeItem, saveView: false };
+  const { container, rerender } = render(<IsoRoom {...props} />);
+  const shelf = () => container.querySelector('[data-placement-id="shelf"]');
+  expect(shelf().hasAttribute('tabindex')).toBe(false);
+  expect(shelf().hasAttribute('role')).toBe(false);
+  fireEvent.pointerDown(shelf(), { pointerId: 1, clientX: 80, clientY: 80 });
+  fireEvent.pointerUp(container.querySelector('svg'), { pointerId: 1, clientX: 80, clientY: 80 });
+  fireEvent.keyDown(shelf(), { key: 'Enter' });
+  expect(container.querySelector('.room-tint-picker')).toBeNull();
+  expect(container.querySelector('[data-item-inspector]')).toBeNull();
+  expect(onTintItem).not.toHaveBeenCalled();
+  expect(onDecorItem).not.toHaveBeenCalled();
+  expect(onMoveItem).not.toHaveBeenCalled();
+  expect(onResizeItem).not.toHaveBeenCalled();
+
+  rerender(<IsoRoom {...props} editMode />);
+  fireEvent.keyDown(shelf(), { key: 'Enter' });
+  expect(container.querySelector('[data-item-inspector]')).not.toBeNull();
+  rerender(<IsoRoom {...props} editMode={false} />);
+  expect(container.querySelector('[data-item-inspector]')).toBeNull();
+  expect(container.querySelector('.room-tint-picker')).toBeNull();
+  expect(shelf().hasAttribute('tabindex')).toBe(false);
+});
+
+it('exposes labelled edit tools and shortcuts while keeping colour-input keys local', () => {
+  const onRotateItem = vi.fn(), onDuplicateItem = vi.fn(), onMoveItem = vi.fn(), onRemoveItem = vi.fn(), onUndo = vi.fn(), onRedo = vi.fn();
+  const { container, getByRole } = render(<IsoRoom size={{ w: 8, d: 8 }}
+    placements={[{ id: 'bed', item: 'bed', gx: 1, gy: 1 }]} editMode saveView={false}
+    onRotateItem={onRotateItem} onDuplicateItem={onDuplicateItem} onMoveItem={onMoveItem}
+    onRemoveItem={onRemoveItem} onTintItem={vi.fn()} onUndo={onUndo} onRedo={onRedo} />);
+  const bed = container.querySelector('[data-placement-id="bed"]');
+  fireEvent.keyDown(bed, { key: 'Enter' });
+  expect(getByRole('button', { name: 'Turn left', exact: true })).toBeTruthy();
+  fireEvent.keyDown(bed, { key: 'r' });
+  expect(onRotateItem).toHaveBeenLastCalledWith('bed', -1);
+  fireEvent.keyDown(bed, { key: 'R', shiftKey: true });
+  expect(onRotateItem).toHaveBeenLastCalledWith('bed', 1);
+  fireEvent.keyDown(bed, { key: 'D', shiftKey: true });
+  expect(onDuplicateItem).toHaveBeenCalledWith('bed');
+  fireEvent.keyDown(bed, { key: 'ArrowRight' });
+  expect(onMoveItem).toHaveBeenCalledWith('bed', 1.5, 1);
+  fireEvent.keyDown(bed, { key: 'z', ctrlKey: true });
+  fireEvent.keyDown(bed, { key: 'z', ctrlKey: true, shiftKey: true });
+  expect(onUndo).toHaveBeenCalledTimes(1);
+  expect(onRedo).toHaveBeenCalledTimes(1);
+  fireEvent.click(getByRole('button', { name: 'Colours', exact: true }));
+  const hex = getByRole('textbox', { name: 'Blanket colour hex' });
+  fireEvent.keyDown(hex, { key: 'Delete' });
+  fireEvent.keyDown(hex, { key: 'r' });
+  fireEvent.keyDown(hex, { key: 'z', ctrlKey: true });
+  expect(onRemoveItem).not.toHaveBeenCalled();
+  expect(onRotateItem).toHaveBeenCalledTimes(2);
+  expect(onUndo).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(hex, { key: 'Escape' });
+  expect(container.querySelector('[data-item-inspector]')).toBeNull();
+});
+
+it('clears the colour panel for resizing while preserving selection and keyboard access', () => {
+  const onResizeItem = vi.fn(), onTintItem = vi.fn();
+  const { container, getByRole } = render(<IsoRoom size={{ w: 8, d: 8 }}
+    placements={[{ id: 'bed', item: 'bed', gx: 1, gy: 1 }]} editMode
+    onResizeItem={onResizeItem} onTintItem={onTintItem} saveView={false} />);
+  const bed = container.querySelector('[data-placement-id="bed"]');
+  fireEvent.keyDown(bed, { key: 'Enter' });
+  fireEvent.click(getByRole('button', { name: 'Size', exact: true }));
+  fireEvent.click(getByRole('button', { name: 'Drag resize handle', exact: true }));
+  expect(container.querySelector('.room-tint-picker')).toBeNull();
+  const handle = container.querySelector('[data-resize-item="bed"]');
+  expect(document.activeElement).toBe(handle);
+  expect(onResizeItem).not.toHaveBeenCalled();
+  fireEvent.keyDown(handle, { key: 'ArrowRight' });
+  expect(onResizeItem).toHaveBeenCalledWith('bed', { w: 2.5, d: 3 });
+  fireEvent.keyDown(bed, { key: 'Enter' });
+  expect(container.querySelector('[data-item-inspector]')).not.toBeNull();
+});
+
+it('gives floor corners keyboard resizing without also nudging the piece and removes them outside Decorate', () => {
+  const onResizeItem = vi.fn(), onMoveItem = vi.fn();
+  const props = { size: { w: 8, d: 8 }, placements: [
+    { id: 'bed', item: 'bed', gx: 3, gy: 3, rot: 1, dimensions: { w: 1, d: 2 } },
+  ], onResizeItem, onMoveItem, saveView: false };
+  const { container, getByRole, rerender } = render(<IsoRoom {...props} editMode />);
+  fireEvent.keyDown(container.querySelector('[data-placement-id="bed"]'), { key: 'Enter' });
+  const corner = getByRole('button', { name: /^Resize bed from back corner/ });
+  fireEvent.keyDown(corner, { key: 'ArrowRight' });
+  expect(onResizeItem).toHaveBeenCalledWith('bed', { w: 1.5, d: 2 }, { gx: 3, gy: 2.5 });
+  expect(onMoveItem).not.toHaveBeenCalled();
+  rerender(<IsoRoom {...props} editMode={false} />);
+  expect(container.querySelector('[data-resize-corner]')).toBeNull();
 });
 
 // The grab cursor IS the walk-order affordance, and it's the only part of a
@@ -61,7 +158,7 @@ describe("IsoRoom while visiting", () => {
     expect(texts).toContain("Luna");
     expect(texts).toContain("You");
     expect(container.querySelector('[data-friendship-heart="luna"]')?.getAttribute("data-heart-fill"))
-      .toBe("0.25");
+      .toBe(String(levelFor(80, 'luna').frac));
     expect(container.querySelector('[data-friendship-heart="you"]')).toBeNull();
   });
 
@@ -501,4 +598,28 @@ describe("IsoRoom at home — walking your own island", () => {
     expect(resident.querySelector('[data-resident-pose="lying"]')).not.toBeNull();
     expect(resident.querySelector('[data-bed-tuck-cover="true"]')).toBeNull();
   });
+});
+
+
+describe("lying furniture directions", () => {
+  for (const item of ["bed", "sunlounger", "hammock"]) for (const rot of [0, 1, 2, 3]) {
+    it(`keeps the sleeper aligned with ${item} at turn ${rot}`, () => {
+      const [w, d] = footOf(item, rot);
+      const placements = [
+        { id: "support", item, gx: 2, gy: 2, rot },
+        { id: "sleeper", item: "resident", gx: 2 + (w - .8) / 2, gy: 2 + (d - .8) / 2 },
+      ];
+      const { container } = render(<IsoRoom size={{ w: 9, d: 8 }} placements={placements} saveView={false} />);
+      const facing = furnitureFacingRotation(item, rot);
+      const person = container.querySelector('[data-placement-id="sleeper"]');
+      const pose = person.querySelector('[data-resident-pose="lying"]');
+      const support = container.querySelector('[data-placement-id="support"]');
+      expect(support.compareDocumentPosition(person)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(pose).not.toBeNull();
+      expect(pose.getAttribute("data-lying-rise")).toBe(item === "sunlounger" ? "14" : "0");
+      expect(pose.getAttribute("data-lying-reversed")).toBe(facing >= 2 ? "true" : "false");
+      expect(!!pose.closest('g[transform="scale(-1,1)"]')).toBe(facing % 2 === 1);
+      expect(person.querySelectorAll('[data-bed-tuck-cover]')).toHaveLength(item === "bed" ? 1 : 0);
+    });
+  }
 });

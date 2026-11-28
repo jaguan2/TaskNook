@@ -1,3 +1,10 @@
+import { useEventCallback } from '../hooks/useEventCallback';
+import FurniturePlacementControls from './FurniturePlacementControls';
+import IsoPlacementConflicts from './IsoPlacementConflicts';
+import { CATALOG_MODELS } from '../services/catalogModels';
+import IsoItemInspector from './IsoItemInspector';
+import { useFurnitureMove } from '../hooks/useFurnitureMove';
+import { furnitureFacingLabel } from "../lib/furnitureFacing";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TILE_W, WALL_H, project, floorPoints, floorPatch, wallRect } from "../lib/iso";
 import {
@@ -6,7 +13,6 @@ import {
   clampIsoPlacement,
   envOf,
   footOf,
-  footprintFree,
   lipRuns,
   personaCanSit,
   partitionPieces,
@@ -27,20 +33,26 @@ import { GLIDE_EASE, ambienceVars, glideMs } from "../lib/motion";
 import { useNpcActivity } from "../hooks/useNpcActivity";
 import { useIsoCamera } from "../hooks/useIsoCamera";
 import { overSoftSpot, usePetRoaming } from "../hooks/usePetRoaming";
+import { usePetGrowthClock } from "../hooks/usePetGrowthClock";
+import { PET_DISPLAY_SCALE, petAppearance } from "../lib/pets";
 import { isTypingTarget } from "../lib/typing";
 import { ISO_SPRITES } from "./IsoItems";
+import IsoCatalogModel, { hasCatalogModel } from './IsoCatalogModel';
 import IsoBedTuck from "./IsoBedTuck";
 import ExteriorWall from "./ExteriorWall";
 import FloorSurface, { floorClipRuns } from "./IsoFloorSurface";
 import PartitionWall from "./PartitionWall";
 import PersonaNameTag from "./PersonaNameTag";
 import { levelFor } from "../lib/friendship";
-import RoomTintPicker from "./RoomTintPicker";
 import IsoAtmosphere from "./IsoAtmosphere";
 import IsoContactShadow from "./IsoContactShadow";
 import IsoCarryOverlay from "./IsoCarryOverlay";
+import { orderWorkstationSeats, resolveWorkstations, seatedWorkTarget } from "../lib/workstations";
+import { furnitureDimensions, RESIZABLE_FURNITURE } from '../lib/furnitureDimensions';
+import { useFurnitureResize } from '../hooks/useFurnitureResize';
+import IsoResizeHandles from './IsoResizeHandles';
 
-// The interactive isometric room (beta): a resizable W×D tile floor whose
+// The interactive isometric room: a resizable W×D tile floor whose
 // items are dragged ON the grid with half-tile snapping. Same engine shape as
 // the flat scene — pointer → getScreenCTM().inverse() → unproject → snap →
 // clamp — which works because project/unproject are exact inverses.
@@ -161,11 +173,13 @@ const PlacedItem = memo(function PlacedItem({
   p,
   editMode,
   activity,
+  petNow,
   character,
   mood,
   reduceMotion,
   paused,
   onStartDrag,
+  onCustomizeItem,
   // A visited room's people: {character, label} for THIS placement. Lets a
   // generic `resident` wear someone else's look without `self` semantics.
   personaInfo = null,
@@ -175,17 +189,19 @@ const PlacedItem = memo(function PlacedItem({
   // Powered decorations can be clicked in the finished room. Decorate mode
   // keeps the normal select/drag gesture and exposes a power button instead.
   toggleable = false,
+  placing = false,
 }) {
   const item = ISO_ITEMS[p.item];
   const Sprite = ISO_SPRITES[p.item];
   const at = project(p.gx, p.gy);
+  const customizable = editMode && !!onCustomizeItem;
   const persona = !!item?.persona;
   const glides = persona || !!item?.roamer;
   // Before the early return — a hook must run on every render.
   const glide = useGlide(at.x, at.y, glides && !editMode && !reduceMotion);
   const personaActivity = useNpcActivity(personaInfo?.npcUsername, activity, paused);
   if (!item || !Sprite) return null;
-  const foot = footOf(p.item, p.rot);
+  const foot = footOf(p);
   // Wanderers use a CSS transform (transition = the glide);
   // everything else keeps the attribute transform (instant drags).
   //
@@ -216,7 +232,7 @@ const PlacedItem = memo(function PlacedItem({
             // duration is per-glide (constant speed, whole steps) so the
             // stride always agrees with the ground covered.
             transition: `transform ${glide.ms}ms ${GLIDE_EASE}`,
-            ...(toggleable ? { cursor: "pointer" } : walkable && { cursor: "grab" }),
+            ...((toggleable || customizable) ? { cursor: "pointer" } : walkable && { cursor: "grab" }),
             ...ambience,
             ...(p.tint && { "--tint": p.tint }),
           },
@@ -224,7 +240,7 @@ const PlacedItem = memo(function PlacedItem({
       : {
           transform: `translate(${at.x},${at.y})`,
           style: {
-            ...(toggleable ? { cursor: "pointer" } : walkable && { cursor: "grab" }),
+            ...((toggleable || customizable) ? { cursor: "pointer" } : walkable && { cursor: "grab" }),
             ...ambience,
             ...(p.tint && { "--tint": p.tint }),
           },
@@ -234,6 +250,15 @@ const PlacedItem = memo(function PlacedItem({
       {...placeProps}
       data-placement-id={p.id}
       data-item={p.item}
+      opacity={placing ? .72 : undefined}
+      role={customizable || editMode ? "button" : undefined}
+      tabIndex={customizable || editMode ? 0 : undefined}
+      aria-label={editMode ? `Select ${item.label}` : customizable ? `Customize ${item.label}` : undefined}
+      onKeyDown={customizable || editMode ? e => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault(); e.stopPropagation(); onCustomizeItem?.(p.id);
+        }
+      } : undefined}
       className={editMode ? "room-item" : undefined}
       onPointerDown={(e) => onStartDrag?.(p, e)}
     >
@@ -259,28 +284,33 @@ const PlacedItem = memo(function PlacedItem({
           sprites read as sitting IN the room instead of pasted on
           (flat rugs/ponds and wall decor obviously except). */}
       {!item.wall && (item.layer || 0) >= 0 && !p._seat && !p._rest &&
-        <IsoContactShadow foot={foot} height={item.hitH} />}
+        <IsoContactShadow foot={foot} height={item.hitH}
+          scale={item.roamer ? petAppearance(p, petNow).scale * (PET_DISPLAY_SCALE[p.item] || 1) : 1} />}
       {/* Mirroring about the origin is a grid TRANSPOSE — the item
           faces the other wall and its footprint swaps to match.
-          noMirror items (rendered PNGs) ship a real second render
-          per orientation instead: pass rot through, skip the flip. */}
+          GLBs own their orientation in the model renderer. Apply this SVG
+          flip only to actors and fallback drawings. */}
       {(() => {
         // The mirror serves two masters now: the odd ROTATIONS (a grid
         // transpose) and the walk FACING (the sprites are drawn facing
         // screen-left, so a rightward glide flips them toward where they're
         // going — before this, a figure slid backward while looking at you).
         // XOR, because two mirrors cancel.
-        const flip = ((p.rot || 0) % 2 === 1) !== (glide.facing > 0);
-        const spriteFlip = persona && p._lieOn
-          ? (p._lieOn.rot || 0) % 2 === 1
+        const flip = ((p._seatRot ?? p.rot ?? 0) % 2 === 1) !== (glide.facing > 0);
+        const spriteFlip = persona && p._lie
+          ? (p._lieFacing || 0) % 2 === 1
           : flip;
         const sprite = persona ? (
           <g transform={p._seat ? `translate(0, ${-p._seat})` : undefined}>
             <Sprite
               seated={!!p._seat && !p._lie}
               lying={!!p._lie}
+              lyingReversed={p._lieFacing >= 2}
+              lyingRise={p._lieRise || 0}
+              lyingLift={p._lieLift || 0}
               seatH={p._seat || 0}
               seatPose={p._seatPose}
+              workTarget={p._workTarget}
               activity={personaActivity}
               moving={glide.moving}
               facing={p._facing || "front"}
@@ -301,27 +331,40 @@ const PlacedItem = memo(function PlacedItem({
           // Animals are DRAWN in profile — that's their walking pose — so
           // "side" is their default; a vertical-dominant glide turns them
           // toward or away from the camera the same way it turns a person.
-          <Sprite awake={!!p._awake} moving={glide.moving} facing={p._facing || "side"} look={p.look} />
+          <Sprite pet={p} now={petNow} awake={!!p._awake} moving={glide.moving} facing={p._facing || "side"} look={p.look} />
         ) : (
           <g transform={p._rest ? `translate(0, ${-p._rest})` : undefined}>
-            {/* rot 2/3 are the AWAY-facing pair, and they're a
-                different drawing — a half turn on the grid is
-                scale(-1,-1) on screen, i.e. upside down, so it can
-                never be faked. `back` picks the real back view;
-                only items with one are ever given a rot ≥ 2. */}
-            <Sprite
-              rot={(p.rot || 0) % 2}
-              back={(p.rot || 0) >= 2}
-              variant={item.variants?.[p.tint]}
+            {/* The model renderer owns GLB orientation. Only the SVG fallback
+                needs the scene's transpose and rear-view props. */}
+            <IsoCatalogModel
+              item={p.item}
+              tint={p.tint}
+              decor={p.decor}
+              colors={p.colors}
+              dimensions={p.dimensions}
+              rot={p.rot || 0}
               lit={!p.off}
-            />
+              showLaptop={p.item === 'desk' && !p._equipped}
+            >
+              <g transform={hasCatalogModel(p.item) && flip ? 'scale(-1,1)' : undefined}>
+                <Sprite
+                  showLaptop={!p._equipped}
+                  rot={(p.rot || 0) % 2}
+                  back={(p.rot || 0) >= 2}
+                  variant={item.variants?.[p.tint]}
+                  lit={!p.off}
+                  colors={p.colors}
+                  dimensions={p.dimensions}
+                />
+              </g>
+            </IsoCatalogModel>
           </g>
         );
         // Facing default is -1 (drawn direction) and furniture never glides,
         // so for everything but a walker this is exactly the old rot mirror.
         return (
           <>
-            {spriteFlip ? <g transform="scale(-1,1)">{sprite}</g> : sprite}
+            {spriteFlip && !hasCatalogModel(p.item) ? <g transform="scale(-1,1)">{sprite}</g> : sprite}
             {persona && <IsoBedTuck lieOn={p._lieOn} personaAt={at} />}
           </>
         );
@@ -342,7 +385,7 @@ function PersonaTag({ p, label, glides, npcUsername, friendship }) {
   // above its person. These sit the tag just over the hair for the default
   // body in both poses.
   const lift = p._seat ? p._seat + 27 : 51;
-  const bond = npcUsername ? levelFor(friendship?.[npcUsername] || 0) : null;
+  const bond = npcUsername ? levelFor(friendship?.[npcUsername] || 0, npcUsername) : null;
   const relationship = {
     heartProgress: bond?.frac,
     heartId: npcUsername,
@@ -377,17 +420,25 @@ function IsoSceneInner({
   timeOfDay = "night",
   weather = "off",
   selectedId = null,
+  conflictIds,
+  pendingItemId,
   // "focus" | "break" | null — what the timer is doing. A string, not two
   // booleans: the states are exclusive, and it still changes rarely enough that
   // the memo'd scene only re-renders on a phase edge rather than per tick.
   activity = null,
+  petNow,
   character,
   mood = null,
   reduceMotion = false,
   cx,
   cy,
   onStartDrag,
+  onCustomizeItem,
   onRotateItem,
+  onStartResize,
+  onResizeKeyDown,
+  resizeBlockedId,
+  movePreview,
   onRemoveItem,
   onToggleItem,
   onClearSelect,
@@ -452,6 +503,7 @@ function IsoSceneInner({
   // Pets roam through visual-only offsets, checked against floor and furniture;
   // their stored home positions do not change while roaming.
   const roamOffset = usePetRoaming({ placements, size, editMode, reduceMotion, paused });
+  const workstations = useMemo(() => resolveWorkstations(placements), [placements]);
   // Someone in your hand isn't in the room. Filtered rather than hidden, and
   // that's load-bearing twice over: their name tag (drawn from this same list)
   // goes with them instead of hovering over empty floor, and UNMOUNTING is what
@@ -467,7 +519,7 @@ function IsoSceneInner({
       const gy = off ? p.gy + off.dy : p.gy;
       // Awake while out wandering; asleep at home or curled on a rug.
       const moved = !!off && (Math.abs(off.dx) > 0.05 || Math.abs(off.dy) > 0.05);
-      const awake = moved && !overSoftSpot(placements, gx, gy, footOf(p.item, p.rot));
+      const awake = moved && !overSoftSpot(placements, gx, gy, footOf(p));
       // `_hx`/`_hy` carry the STORED square through, because gx/gy no longer
       // hold it. The ambience phase has to come from something that doesn't
       // move, or every step restarts the sprite's animations.
@@ -480,9 +532,14 @@ function IsoSceneInner({
       const on = surfaceFor(p, placements);
       return on ? { ...p, ...stackedPlacement(p, on) } : p;
     }
+    if (p.item === "desk" && workstations.get(p.id)?.equipped) return { ...p, _equipped: true };
     if (!item?.persona) return p;
     const seat = seatFor(p, placements);
-    if (seat) return { ...p, ...seatedPlacement(p, seat) };
+    if (seat) {
+      const seated = { ...p, ...seatedPlacement(p, seat) };
+      return { ...seated, _workTarget: seatedWorkTarget(seated, seat, workstations,
+        item.self ? character : personas?.[p.id]?.character) };
+    }
     // Whether they're WALKING isn't derived here any more: displacement from
     // home is true forever once someone has wandered, which is how figures
     // came to march in place indefinitely. PlacedItem's useGlide watches the
@@ -492,7 +549,7 @@ function IsoSceneInner({
       ? { ...p, gx: p.gx + off.dx, gy: p.gy + off.dy, _hx: p.gx, _hy: p.gy, _facing: off.facing }
       : p;
   });
-  const sceneLayers = sortIsoScene(effective, partitionRunList);
+  const sceneLayers = sortIsoScene(orderWorkstationSeats(effective, workstations), partitionRunList);
   const selectedPlacement =
     editMode && selectedId ? effective.find((p) => p.id === selectedId) : null;
 
@@ -609,6 +666,7 @@ function IsoSceneInner({
               <ExteriorWall
                 key={`wall-${i}`}
                 run={run}
+                runs={wallRunList}
                 height={wallH}
                 lift={tod.lift}
                 liftOpacity={tod.liftOpacity}
@@ -840,7 +898,7 @@ function IsoSceneInner({
             {effective.map((p) => {
               const glow = ISO_ITEMS[p.item]?.glow;
               if (!glow || p.off || tod.glow <= 0) return null;
-              const f = footOf(p.item, p.rot);
+              const f = footOf(p);
               const at = project(p.gx + f[0] / 2, p.gy + f[1] / 2);
               const [r, strength] = glow;
               // The pool LIVES, and a hearth doesn't live like a desk lamp:
@@ -891,15 +949,18 @@ function IsoSceneInner({
             const p = layer.placement;
             return (
               <PlacedItem
+                petNow={petNow}
                 key={layer.key}
                 p={p}
                 editMode={editMode}
+                placing={movePreview?.id === p.id}
                 activity={activity}
                 character={character}
                 mood={mood}
                 reduceMotion={reduceMotion}
                 paused={paused}
                 onStartDrag={onStartDrag}
+                onCustomizeItem={onCustomizeItem}
                 personaInfo={personas ? personas[p.id] : null}
                 walkable={walkableBy(p, { editMode, walkId, walkPersonas })}
                 toggleable={!!onToggleItem && !!ISO_ITEMS[p.item]?.toggleable}
@@ -933,6 +994,8 @@ function IsoSceneInner({
               );
             })}
 
+          {editMode && <IsoPlacementConflicts placements={effective} conflictIds={conflictIds} />}
+
           {/* selection chrome LAST — the highlight and ⟳/✕ buttons must sit
               above every item, or nearer furniture buries them (user-hit) */}
           {selectedPlacement &&
@@ -940,25 +1003,40 @@ function IsoSceneInner({
               const p = selectedPlacement;
               const item = ISO_ITEMS[p.item];
               const at = project(p.gx, p.gy);
-              const foot = footOf(p.item, p.rot);
+              const foot = footOf(p);
               const hitR = project(foot[0], 0);
+              const canResize = RESIZABLE_FURNITURE[p.item] && onStartResize;
+              const removeX = hitR.x + (canResize ? 27 : 4);
+              const remove = () => { onRemoveItem?.(p.id); onClearSelect?.(); };
               return (
                 <g transform={`translate(${at.x},${at.y})`}>
                   <polygon
                     points={floorPatch(0, 0, foot[0], foot[1])}
                     fill="none"
-                    stroke="#ffe9b0"
+                    stroke={movePreview ? (movePreview.valid ? '#9dd2ac' : '#ed8393') : conflictIds?.includes(p.id) ? '#ff6577' : pendingItemId === p.id ? '#9dd2ac' : '#ffe9b0'}
                     strokeWidth="1.5"
                     strokeDasharray="6 4"
                     opacity="0.9"
                   />
+                  {canResize && !item.wall && <IsoResizeHandles placement={p} foot={foot} label={item.label}
+                    blocked={resizeBlockedId === p.id} onStart={onStartResize} onKeyboard={onResizeKeyDown} />}
                   <g
                     className="room-remove"
+                    data-rotate-item={p.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Rotate ${item.label}. Facing ${furnitureFacingLabel(p)}.`}
+                    onKeyDown={e => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault(); e.stopPropagation(); onRotateItem?.(p.id);
+                      }
+                    }}
                     onPointerDown={(e) => {
                       e.stopPropagation();
                       onRotateItem?.(p.id);
                     }}
                   >
+                    <title>Rotate {item.label.toLowerCase()}</title>
                     <circle cx={hitR.x - 18} cy={-item.hitH - 2} r="9" fill="#8a7ac2" />
                     <path
                       d={`M${hitR.x - 22} ${-item.hitH - 2} a4.5 4.5 0 1 1 1.4 3.2`}
@@ -972,6 +1050,22 @@ function IsoSceneInner({
                       fill="#fff"
                     />
                   </g>
+                  {canResize && (() => {
+                    const dimensions = furnitureDimensions(p), x = hitR.x + 4, y = -item.hitH - 2;
+                    const blocked = resizeBlockedId === p.id;
+                    return <g data-resize-item={p.id} role="button" tabIndex={0}
+                      aria-label={`Resize ${item.label.toLowerCase()}. ${dimensions.w} by ${dimensions.d} tiles. Arrow keys adjust width and length. Home restores original size.`}
+                      style={{ cursor: 'nwse-resize' }}
+                      onPointerDown={event => onStartResize(p, event)}
+                      onKeyDown={event => onResizeKeyDown?.(p, event)}>
+                      <title>Drag to resize · half tiles · arrow keys · Home resets</title>
+                      <circle cx={x} cy={y} r="10" fill={blocked ? '#b55b70' : '#6c9e96'} />
+                      <path d={`M${x - 4} ${y + 4} l8 -8 M${x - 4} ${y + 1} v3 h3 M${x + 1} ${y - 4} h3 v3`}
+                        fill="none" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                      {blocked && <text x={x} y={y - 14} textAnchor="middle" fill="#f0a4b5" fontSize="8" pointerEvents="none"
+                        data-resize-label={p.id}>No space</text>}
+                    </g>;
+                  })()}
                   {item.toggleable && onToggleItem && (
                     <g
                       className="room-remove"
@@ -1005,15 +1099,24 @@ function IsoSceneInner({
                   )}
                   <g
                     className="room-remove"
+                    data-remove-item={p.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`Remove ${item.label.toLowerCase()}`}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault(); e.stopPropagation(); remove();
+                      }
+                    }}
                     onPointerDown={(e) => {
                       e.stopPropagation();
-                      onRemoveItem?.(p.id);
-                      onClearSelect?.();
+                      remove();
                     }}
                   >
-                    <circle cx={hitR.x + 4} cy={-item.hitH - 2} r="9" fill="#d96a6a" />
+                    <title>Remove {item.label.toLowerCase()}</title>
+                    <circle cx={removeX} cy={-item.hitH - 2} r="9" fill="#d96a6a" />
                     <path
-                      d={`M${hitR.x} ${-item.hitH - 6} l8 8 M${hitR.x + 8} ${-item.hitH - 6} l-8 8`}
+                      d={`M${removeX - 4} ${-item.hitH - 6} l8 8 M${removeX + 4} ${-item.hitH - 6} l-8 8`}
                       stroke="#fff"
                       strokeWidth="2"
                       strokeLinecap="round"
@@ -1028,14 +1131,17 @@ function IsoSceneInner({
 }
 
 const IsoScene = memo(IsoSceneInner);
+const EMPTY_PLACEMENTS = [];
 
 // Camera and input boundary. Panning moves one DOM layer until release;
 // zooming changes the SVG viewBox. Stable scene props keep camera updates
 // out of the memoized IsoScene subtree. App reads timer status, not its tick.
 function IsoRoom({
   size,
-  placements = [],
+  placements = EMPTY_PLACEMENTS,
   editMode = false,
+  conflictIds,
+  pendingItemId, placementError, onPlaceItem, onCancelPlacement,
   timeOfDay = "night",
   weather = "off",
   highlightId = null,
@@ -1062,11 +1168,22 @@ function IsoRoom({
   onMoveItem,
   onRemoveItem,
   onRotateItem,
+  onResizeItem,
+  onDuplicateItem,
+  onUndo,
+  onRedo,
   onTintItem,
+  onDecorItem,
   onToggleItem,
 }) {
+  const petNow = usePetGrowthClock(placements);
   const [selectedId, setSelectedId] = useState(null);
-  const dragRef = useRef(null);
+  const [inspectorMode, setInspectorMode] = useState("place");
+  const customizeItem = useEventCallback(id => {
+    if (!editMode || (pendingItemId && pendingItemId !== id)) return;
+    setInspectorMode("place");
+    setSelectedId(id);
+  });
   const walkRef = useRef(null);
   // A powered decoration toggles only when the pointer is released without
   // becoming a pan. Pointer-down is too early: touch users commonly begin a
@@ -1087,7 +1204,7 @@ function IsoRoom({
     cancelPan,
     commitPan,
     resetView,
-  } = useIsoCamera({ size, saveView });
+  } = useIsoCamera({ size, saveView, enabled: !paused });
 
   useEffect(() => {
     if (!editMode) setSelectedId(null);
@@ -1096,41 +1213,8 @@ function IsoRoom({
   // A freshly-added item arrives SELECTED (highlight + buttons + picker), so
   // the user immediately sees what appeared and where to drag it.
   useEffect(() => {
-    if (highlightId) setSelectedId(highlightId);
-  }, [highlightId]);
-
-  // Backspace/Delete removes the selected item (not while typing a hex code).
-  useEffect(() => {
-    if (!editMode) return undefined;
-    const onKey = (e) => {
-      if (e.key !== "Backspace" && e.key !== "Delete") return;
-      // Shared with App's Escape handler. This one used to check only
-      // INPUT/TEXTAREA, so Backspace deleted the selected furniture while you
-      // were typing in a `<select>` or a contenteditable.
-      if (isTypingTarget(e.target)) return;
-      if (!selectedId) return;
-      e.preventDefault();
-      onRemoveItem?.(selectedId);
-      setSelectedId(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [editMode, selectedId, onRemoveItem]);
-
-  // Escape deselects first (closing the tint picker); only the NEXT press
-  // reaches App's handler and exits decorating. Capture + stopPropagation
-  // keeps App's window listener out of this one (same trick as TopBar's
-  // weather popover).
-  useEffect(() => {
-    if (!editMode || !selectedId) return undefined;
-    const onKey = (e) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      setSelectedId(null);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [editMode, selectedId]);
+    if (highlightId) customizeItem(highlightId);
+  }, [highlightId, customizeItem]);
 
   // Centre the room around world (320,240), whatever its dimensions (the
   // bounding rect, ignoring cuts — a stable centre while cuts toggle).
@@ -1145,11 +1229,60 @@ function IsoRoom({
     const p = toWorld(e);
     return p ? { x: p.x - cx, y: p.y - cy } : null;
   };
+  const movement = useFurnitureMove({ placements, size, editMode, onMove: onMoveItem, svgRef,
+    toGrid: event => { const point = toScene(event); return point ? unproject(point.x, point.y) : null; } });
+  const { start: startMove, isDragging: isMoving } = movement;
+  const resize = useFurnitureResize({ placements, size, editMode, onResize: onResizeItem, svgRef,
+    toGrid: event => { const point = toScene(event); return point ? unproject(point.x, point.y) : null; } });
+
+  useEffect(() => {
+    if (!editMode && !selectedId) return;
+    const onKey = event => {
+      if (event.defaultPrevented || isMoving() || resize.active) return;
+      const placeKey = event.key === 'Enter' && !event.target.closest?.('[data-item-inspector], [data-rotate-item], [data-resize-item], [data-resize-corner], [role="toolbar"], button');
+      if (pendingItemId && (event.key === 'Escape' || (!isTypingTarget(event.target) && placeKey))) {
+        event.preventDefault(); event.stopImmediatePropagation();
+        if (event.key === 'Escape') onCancelPlacement?.(); else onPlaceItem?.();
+        return;
+      }
+      if (event.key === 'Escape' && selectedId) {
+        event.preventDefault(); event.stopImmediatePropagation(); setSelectedId(null); return;
+      }
+      if (!editMode || isTypingTarget(event.target)) return;
+      const command = event.ctrlKey || event.metaKey;
+      if (command && event.key.toLowerCase() === 'z') {
+        event.preventDefault(); (event.shiftKey ? onRedo : onUndo)?.(); return;
+      }
+      if (command && event.key.toLowerCase() === 'y') { event.preventDefault(); onRedo?.(); return; }
+      if (!selectedId || command || event.altKey) return;
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopImmediatePropagation(); setSelectedId(null); return;
+      }
+      if (event.target.closest?.('[data-item-inspector], [data-resize-item], [data-resize-corner]')) return;
+      const placement = placements.find(p => p.id === selectedId);
+      if (!placement) return;
+      const arrow = { ArrowLeft: [-.5, 0], ArrowRight: [.5, 0], ArrowUp: [0, -.5], ArrowDown: [0, .5] }[event.key];
+      if (arrow) { event.preventDefault(); onMoveItem?.(selectedId, placement.gx + arrow[0], placement.gy + arrow[1]); }
+      else if (event.key.toLowerCase() === 'r' || event.key === ',' || event.key === '.') {
+        event.preventDefault(); onRotateItem?.(selectedId, event.shiftKey || event.key === ',' ? 1 : -1);
+      } else if (event.shiftKey && event.key.toLowerCase() === 'd') {
+        event.preventDefault(); onDuplicateItem?.(selectedId);
+      } else if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault(); onRemoveItem?.(selectedId); setSelectedId(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [editMode, selectedId, placements, onMoveItem, onRotateItem, onRemoveItem, onDuplicateItem, onUndo, onRedo, isMoving, resize.active, pendingItemId, onPlaceItem, onCancelPlacement]);
+  useEffect(() => {
+    if (selectedId && !placements.some(p => p.id === selectedId)) setSelectedId(null);
+  }, [placements, selectedId]);
 
   // Stable across camera moves (its deps are the room's centring, never the
   // view) — a changing identity here alone would defeat IsoScene's memo.
   const onStartDrag = useCallback(
     (placement, e) => {
+      if (editMode && pendingItemId && placement.id !== pendingItemId) { e.preventDefault(); e.stopPropagation(); return; }
       if (!editMode) {
         if (ISO_ITEMS[placement.item]?.toggleable && onToggleItem) {
           pointerOnItemRef.current = true;
@@ -1168,7 +1301,7 @@ function IsoRoom({
         if (!onWalkTo || !walkableBy(placement, { editMode, walkId, walkPersonas })) return;
         e.stopPropagation();
         pointerOnItemRef.current = true;
-        const foot = footOf(placement.item, placement.rot || 0);
+        const foot = footOf(placement);
         // Where on the body you took hold. KEPT for the dangling figure only:
         // without it, grabbing someone by the ankles snaps them 50px up the
         // cursor the instant you move. The landing marker deliberately uses
@@ -1207,24 +1340,12 @@ function IsoRoom({
       // dblclick isn't stopped by the pointerdown's stopPropagation — it still
       // reaches the svg root, where it would recenter the camera mid-decorating.
       pointerOnItemRef.current = true;
-      setSelectedId(placement.id);
-      const svg = svgRef.current;
-      const ctm = svg?.getScreenCTM();
-      if (!ctm) return;
-      const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(ctm.inverse());
-      const g = unproject(pt.x - cx, pt.y - cy);
-      dragRef.current = {
-        id: placement.id,
-        item: placement.item,
-        rot: placement.rot || 0,
-        dgx: g.gx - placement.gx,
-        dgy: g.gy - placement.gy,
-      };
-      svg?.setPointerCapture?.(e.pointerId);
+      customizeItem(placement.id);
+      startMove(placement, e);
     },
-    [editMode, cx, cy, walkId, walkPersonas, onWalkTo, onToggleItem, svgRef]
+    [editMode, cx, cy, walkId, walkPersonas, onWalkTo, onToggleItem, svgRef, customizeItem, startMove, pendingItemId]
   );
-  const onClearSelect = useCallback(() => setSelectedId(null), []);
+  const onClearSelect = useCallback(() => { onCancelPlacement?.(); setSelectedId(null); }, [onCancelPlacement]);
 
   // How far off the floor a carried figure hangs. Tuned by screenshot (same as
   // the name tags): enough that the feet clear the landing diamond and the gap
@@ -1243,6 +1364,7 @@ function IsoRoom({
   };
 
   const moveDrag = (e) => {
+    if (movement.move(e) || resize.move(e)) return;
     const walk = walkRef.current;
     if (walk) {
       const pt = toScene(e);
@@ -1274,40 +1396,11 @@ function IsoRoom({
       setWalkTarget({ gx: at.gx, gy: at.gy, foot: walk.foot, ok, id: walk.id });
       return;
     }
-    const drag = dragRef.current;
-    if (drag) {
-      const p = toScene(e);
-      if (!p) return;
-      const g = unproject(p.x, p.y);
-      const { gx, gy } = clampIsoPlacement(
-        drag.item,
-        snapHalf(g.gx - drag.dgx),
-        snapHalf(g.gy - drag.dgy),
-        size,
-        drag.rot
-      );
-      // Drags simply refuse void tiles — the item stops at the shape's edge.
-      if (
-        !ISO_ITEMS[drag.item].wall &&
-        !footprintFree(gx, gy, footOf(drag.item, drag.rot), size)
-      ) {
-        return;
-      }
-      // Belt as well as braces: remember the last position SENT so a no-op
-      // never even reaches the store. The store bails out too (see
-      // moveIsoItem), but stopping here also skips the clamp/collision work's
-      // downstream call entirely and keeps the drag ref honest about what the
-      // store believes.
-      if (drag.sentGx === gx && drag.sentGy === gy) return;
-      drag.sentGx = gx;
-      drag.sentGy = gy;
-      onMoveItem?.(drag.id, gx, gy);
-      return;
-    }
     movePan(e);
   };
 
   const endDrag = (e) => {
+    if (movement.end(e) || resize.end(e)) return;
     const walk = walkRef.current;
     if (walk) {
       walkRef.current = null;
@@ -1316,7 +1409,6 @@ function IsoRoom({
       // interrupted, capture lost, cursor gone) is an abort, not an order.
       if (e?.type === "pointerup" && walk.ok) onWalkTo?.(walk.id, walk.gx, walk.gy);
     }
-    dragRef.current = null;
     const toggle = toggleRef.current;
     toggleRef.current = null;
     const toggleClick =
@@ -1334,18 +1426,20 @@ function IsoRoom({
 
   const startPan = (e) => {
     if (!toggleRef.current) pointerOnItemRef.current = false;
-    if (editMode) setSelectedId(null);
+    if (pendingItemId) { if (e.button === 0) onPlaceItem?.(); return; }
+    setSelectedId(null);
     beginPan(e);
   };
 
   // The RAW placement, not the render-resolved one: the picker lives outside
   // the svg and only needs the stored tint and the item.
   const selectedRaw =
-    editMode && selectedId ? placements.find((p) => p.id === selectedId) : null;
+    selectedId ? placements.find((p) => p.id === selectedId) : null;
 
   return (
     <div className="pointer-events-auto absolute inset-0 select-none">
       <svg
+        data-room-renderer="glb-composite"
         ref={svgRef}
         aria-label="Isometric room scene"
         data-iso-room-scene
@@ -1358,6 +1452,7 @@ function IsoRoom({
         onPointerUp={endDrag}
         onPointerLeave={endDrag}
         onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
         onPointerDown={startPan}
         onDoubleClick={() => {
           // Recenter only from empty space — double-clicking furniture (two
@@ -1368,12 +1463,15 @@ function IsoRoom({
       >
         <g ref={panLayerRef} data-pan-layer="true" data-iso-room-art>
           <IsoScene
+          petNow={petNow}
           size={size}
-          placements={placements}
+          placements={movement.active ? movement.placements : resize.placements}
           editMode={editMode}
           timeOfDay={timeOfDay}
           weather={weather}
           selectedId={selectedId}
+          conflictIds={conflictIds}
+          pendingItemId={pendingItemId}
           activity={activity}
           character={character}
           mood={mood}
@@ -1382,7 +1480,12 @@ function IsoRoom({
           cx={cx}
           cy={cy}
           onStartDrag={onStartDrag}
+          onCustomizeItem={editMode ? customizeItem : undefined}
           onRotateItem={onRotateItem}
+          onStartResize={onResizeItem ? resize.start : undefined}
+          onResizeKeyDown={resize.keyboard}
+          resizeBlockedId={resize.blockedId}
+          movePreview={movement.preview}
           onRemoveItem={onRemoveItem}
           onToggleItem={onToggleItem}
           onClearSelect={onClearSelect}
@@ -1393,6 +1496,7 @@ function IsoRoom({
           carriedId={walkTarget?.id ?? null}
           />
           <IsoCarryOverlay
+            petNow={petNow}
             placements={placements}
             target={walkTarget}
             cx={cx}
@@ -1407,15 +1511,21 @@ function IsoRoom({
         </g>
       </svg>
 
-      {selectedRaw &&
-        (ISO_ITEMS[selectedRaw.item]?.tintable !== false ||
-          ISO_ITEMS[selectedRaw.item]?.variants) && (
-          <RoomTintPicker
-            placement={selectedRaw}
-            item={ISO_ITEMS[selectedRaw.item]}
-            onTint={onTintItem}
-          />
-        )}
+      {movement.preview && <p role="status" className={`pointer-events-none absolute left-1/2 top-6 -translate-x-1/2 rounded-full bg-night/90 px-3 py-2 text-xs ${movement.preview.valid ? 'text-glow' : 'text-rose'}`}>
+        {movement.preview.valid ? 'Release to preview placement' : 'Blocked — adjust before placing'}
+      </p>}
+      {pendingItemId && editMode && !movement.active && !resize.active && (!selectedRaw || inspectorMode === 'hidden') &&
+        <FurniturePlacementControls error={placementError} onPlace={onPlaceItem} onCancel={onCancelPlacement}
+          className="absolute left-1/2 top-6 z-40 max-w-[calc(100vw-2rem)] -translate-x-1/2" />}
+      {selectedRaw && editMode && !movement.active && !resize.active && inspectorMode !== 'hidden' && <IsoItemInspector
+        placement={selectedRaw} item={{ ...ISO_ITEMS[selectedRaw.item], defaultColor: CATALOG_MODELS[selectedRaw.item]?.defaultColor }} mode={inspectorMode} onMode={mode => {
+          setInspectorMode(mode);
+          if (mode === 'hidden') [...(svgRef.current?.querySelectorAll('[data-placement-id]') || [])].find(node => node.dataset.placementId === selectedId)?.focus();
+        }}
+        onRotate={onRotateItem} onDuplicate={onDuplicateItem} onRemove={id => { onRemoveItem?.(id); setSelectedId(null); }}
+        pending={!!pendingItemId} placementError={placementError} onPlace={onPlaceItem} onCancelPlacement={onCancelPlacement} onTint={onTintItem} onDecor={onDecorItem} onResize={onResizeItem}
+        onDragResize={() => { setInspectorMode('hidden'); svgRef.current?.querySelector('[data-resize-item]')?.focus(); }}
+        onClose={() => { onCancelPlacement?.(); setSelectedId(null); }} />}
     </div>
   );
 }

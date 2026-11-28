@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef, useState } from "react";
-import { floorPatch, floorPoints, project } from "../lib/iso";
+import { floorPatch, floorPoints, project, TILE_W } from "../lib/iso";
 import {
   ISO_ITEMS,
   cutsToMask,
@@ -16,8 +16,11 @@ import {
   wallRuns,
 } from "../lib/isoRoom";
 import ExteriorWall from "./ExteriorWall";
+import { WALL_THICKNESS } from "../lib/wallSection";
 import { ISO_SPRITES } from "./IsoItems";
+import IsoCatalogModel, { hasCatalogModel } from './IsoCatalogModel';
 import PartitionWall from "./PartitionWall";
+import { orderWorkstationSeats, resolveWorkstations } from "../lib/workstations";
 
 const PREVIEW_FULL_WALL_H = 100;
 
@@ -42,10 +45,17 @@ function IsoItemPreviewInner({ itemKey }) {
   // Measure, don't guess. Every sprite is drawn around its own origin with
   // wildly different extents — a wall clock hangs ~100px above the floor line,
   // a rug is flat around it, a tree is 128 tall — so no single hand-written
-  // viewBox frames them all. getBBox is exact and runs once per item.
+  // viewBox frames them all. ResizeObserver measures again when an asynchronous GLB image arrives.
   useLayoutEffect(() => {
-    const measured = gRef.current?.getBBox?.();
-    if (measured && measured.width > 0 && measured.height > 0) setBox(measured);
+    const measure = () => {
+      const measured = gRef.current?.getBBox?.();
+      if (measured && measured.width > 0 && measured.height > 0) setBox(previous =>
+        previous && ['x', 'y', 'width', 'height'].every(key => previous[key] === measured[key]) ? previous : measured);
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
+    if (gRef.current) observer?.observe(gRef.current);
+    return () => observer?.disconnect();
   }, [itemKey]);
 
   if (!item || !Sprite) return null;
@@ -65,7 +75,7 @@ function IsoItemPreviewInner({ itemKey }) {
       aria-hidden="true"
     >
       <g ref={gRef}>
-        <Sprite />
+        <IsoCatalogModel item={itemKey}><Sprite /></IsoCatalogModel>
       </g>
     </svg>
   );
@@ -99,7 +109,8 @@ function IsoPresetPreviewInner({ preset }) {
   // "Cozy study" thumbnail shows its resident standing *inside* the chair, and
   // the depth sort orders them from the wrong spot.
   const placed = preset.items.map((p, i) => ({ ...p, id: `pv${i}` }));
-  const items = sortIso(
+  const workstations = resolveWorkstations(placed);
+  const items = sortIso(orderWorkstationSeats(
     placed.map((p) => {
       if (ISO_ITEMS[p.item]?.stacks) {
         // Same for things on tables, or the thumbnail shows the mug on the
@@ -111,8 +122,8 @@ function IsoPresetPreviewInner({ preset }) {
       const seat = seatFor(p, placed);
       if (!seat) return p;
       return { ...p, ...seatedPlacement(p, seat) };
-    })
-  );
+    }), workstations
+  ));
   const previewWallMode = wallModeOf(preset.size.env, preset.size.walls);
   const previewWallH =
     previewWallMode === "full" ? PREVIEW_FULL_WALL_H : previewWallMode === "low" ? 30 : 0;
@@ -129,31 +140,42 @@ function IsoPresetPreviewInner({ preset }) {
     const at = project(p.gx, p.gy);
     const sprite = item.persona ? (
       <g transform={p._seat ? `translate(0, ${-p._seat})` : undefined}>
-        <Sprite seated={!!p._seat} seatH={p._seat || 0} seatPose={p._seatPose} />
+        <Sprite seated={!!p._seat && !p._lie} lying={!!p._lie} lyingReversed={p._lieFacing >= 2} lyingRise={p._lieRise || 0} lyingLift={p._lieLift || 0}
+          seatH={p._seat || 0} seatPose={p._seatPose} facing={p._facing} />
       </g>
     ) : (
       <Sprite
+        pet={item.roamer ? p : undefined}
+        showLaptop={!workstations.get(p.id)?.equipped}
         rot={(p.rot || 0) % 2}
         back={(p.rot || 0) >= 2}
         variant={item.variants?.[p.tint]}
+        colors={p.colors}
+        dimensions={p.dimensions}
       />
     );
+    const rotation = (p._lieFacing ?? p._seatRot ?? p.rot ?? 0);
     return (
       <g
         key={key}
-        transform={`translate(${at.x},${at.y})`}
+        transform={`translate(${at.x},${at.y - (p._rest || 0)})`}
         style={p.tint ? { "--tint": p.tint } : undefined}
       >
-        {(p.rot || 0) % 2 ? <g transform="scale(-1,1)">{sprite}</g> : sprite}
+        {hasCatalogModel(p.item)
+          ? <IsoCatalogModel item={p.item} tint={p.tint} decor={p.decor} colors={p.colors} dimensions={p.dimensions} rot={rotation} lit={!p.off} showLaptop={p.item === 'desk' && !workstations.get(p.id)?.equipped}>
+              {rotation % 2 ? <g transform="scale(-1,1)">{sprite}</g> : sprite}
+            </IsoCatalogModel>
+          : rotation % 2 ? <g transform="scale(-1,1)">{sprite}</g> : sprite}
       </g>
     );
   };
   const L = project(0, d);
   const R = project(w, 0);
   const F = project(w, d);
+  const wallMargin = WALL_THICKNESS * TILE_W / 2 + 6;
   return (
     <svg
-      viewBox={`${L.x - 6} -118 ${R.x - L.x + 12} ${F.y + 132}`}
+      viewBox={`${L.x - wallMargin} -118 ${R.x - L.x + wallMargin * 2} ${F.y + 132}`}
       className="cottage-preview h-24 w-full"
       aria-hidden="true"
     >
@@ -161,6 +183,7 @@ function IsoPresetPreviewInner({ preset }) {
         <ExteriorWall
           key={`shell-${index}`}
           run={run}
+          runs={shellRuns}
           height={previewWallH}
           fill={wallColor(run.plane)}
           compact

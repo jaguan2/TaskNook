@@ -1,35 +1,21 @@
-# Model review captures
+# Current model gallery
 
-Comparison sheets use the real SVG artwork with the scene's paint definitions
-and default theme colours. They are captured against a light neutral background
-so plant structure, glass, cabinet recesses and clothing overlaps are visible.
+The [app screenshots](../screenshots/README.md) show the actual GLB-backed game. The [standalone catalog gallery](catalog-3d/README.md) covers all 184 authored entries across 18 sections. See [integration](../ROOM_MODEL_INTEGRATION.md) for the distinction between production props and preserved SVG actors.
 
-- [Study and storage](study-storage.webp): October 23 before/after ladder
-  shelf, crates and basket, plus the new book trolley and open journal.
-- [Study nook](study-nook.webp): those five pieces in a real production-app
-  review arrangement, with separate window-study and reading areas. This is
-  a review layout rather than a shipped preset.
-- [Plants](plants.webp), [storage](storage.webp), [lighting](lighting.webp):
-  complete entries in those catalog groups, including pieces not used in presets.
-- [Seated front](seated-front.webp) and [seated rear](seated-back.webp): all eight
-  authored looks on the restored seated rig, each in break, focus and idle poses,
-  at a chair height of 19.
-- [Live Loft focus](loft-focus.webp): the built SPA with its actual focus timer
-  running, showing the established seated rig after reverting the rejected
-  perspective prototype. A coherent new seated silhouette remains future work.
-- [Seating comparison](seating-comparison.webp): the blocky armchair/sofa,
-  desk chair and garden bench before and after the seating follow-up.
-- [Seating colours](seating-colours.webp): cream, dark and sage, front/rear.
-- [Seating contact front](seating-contact-front.webp) and [rear](seating-contact-back.webp):
-  body extremes on those four pieces in idle, focus and break, using the
-  room's seat anchors and original character rig.
+## In-game contacts
 
-These are dated review snapshots, not finished reference-quality models.
-The October 4 seating/contact captures retain their earlier resident proportions;
-screenshots 37/38 and [the October handoff](../archive/HANDOFF-2026-10-06.md) show the compact
-character baseline. Regenerate contact views before the next seating-art pass.
-See [the findings](../MODEL-REVIEW.md) and [per-item backlog](../MODELING_ROADMAP.md).
-Generate the complete catalog and wardrobe locally with `cd frontend` followed
-by `npm run art`, then open `frontend/art-sheet/index.html`. That sheet has
-fixtures across all catalog families and the character registries.
-The app screenshot gallery remains in `docs/screenshots/`.
+- [Loft focus](loft-focus.webp): the running workstation with customized resident and real GLB furniture.
+- [Occupied bed](occupied-bed.webp): the GLB duvet layered over the current sleeper.
+- [Front seating](seating-contact-front.webp) and [rear seating](seating-contact-back.webp): production seat contacts.
+
+- [Four lying directions](lying-directions.webp): beds, loungers and hammocks with real customized occupants and foreground occlusion.
+- [Rotation controls](rotation-controls.webp): a cabinet's saved north facing and the new compass label. See [the full layout audit](../ROOM_LAYOUT_DIRECTIONS.md).
+
+## Current characters and pets
+
+- [Front looks](seated-front.webp), [rear looks](seated-back.webp): all twelve current SVG character looks.
+- Growth sheets: [cats](cat-growth.webp), [dogs](dog-growth.webp), [rabbits](bunny-growth.webp).
+- [Side/resting coats](pet-side-poses.webp) and [profile refinement coverage](../PET_PROFILE_REFINEMENT.md): current grounded poses, including all three ages/forms and walking.
+- [Character/pet review](../CHARACTER_PET_REVIEW.md) and [source-art captures](characters-and-pets/README.md).
+
+The supplied photographs and reusable visual cues are indexed in [artwork references](../ART_REVIEW.md). Superseded SVG furniture comparisons and the first physical-lighting capture were removed during maintenance.

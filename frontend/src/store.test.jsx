@@ -10,7 +10,7 @@ vi.mock("./services/api", () => ({
   getToken: () => "test-token", setToken: vi.fn(), setReauthorizer: vi.fn(),
   api: Object.fromEntries([
     "me", "listTasks", "stats", "listFriends", "sessionDays", "listEvents", "listChats",
-    "getRoom", "saveRoom", "getProfile", "saveProfile", "updateTask", "createTask", "deleteTask", "archiveTask", "reorderTasks", "renameTaskGroup", "createEvent", "deleteEvent", "addFriend", "removeFriend", "sendMessage", "openChat", "deleteChat", "friendRoom",
+    "getRoom", "saveRoom", "listRoomDesigns", "createRoomDesign", "updateRoomDesign", "deleteRoomDesign", "getProfile", "saveProfile", "updateTask", "createTask", "deleteTask", "archiveTask", "reorderTasks", "renameTaskGroup", "createEvent", "deleteEvent", "addFriend", "removeFriend", "sendMessage", "openChat", "deleteChat", "friendRoom",
   ].map((name) => [name, vi.fn()])),
 }));
 
@@ -47,12 +47,14 @@ beforeEach(() => {
   removeStored("tasknook.progression");
   removeStored("tasknook.taskGroups");
   removeStored("tasknook.backdrop");
+  removeStored("tasknook.challenges.enabled");
   writeJSON("tasknook.challenges", { version: 1, day: localTodayISO(), completed: [] });
   api.me.mockResolvedValue({ user: { id: 1, username: "you" } });
   api.listTasks.mockResolvedValue([original]);
   api.stats.mockResolvedValue({ tasksTotal: 1, tasksDone: 0 });
   for (const key of ["listFriends", "listEvents", "listChats"]) api[key].mockResolvedValue([]);
   api.sessionDays.mockResolvedValue({});
+  api.listRoomDesigns.mockResolvedValue({ designs: [], limit: 20, nameLimit: 40 });
   api.getRoom.mockResolvedValue({ placements: [] });
   api.saveRoom.mockResolvedValue({});
   api.getProfile.mockResolvedValue({});
@@ -62,6 +64,69 @@ async function boot(expectedTasks = [original]) {
   render(<StoreProvider><Reader /></StoreProvider>);
   await waitFor(() => expect(store.tasks).toEqual(expectedTasks));
 }
+
+it('pauses challenge rewards without losing goals or awarding completed goals again after toggles', async () => {
+  await boot();
+  const before = store.challenges;
+  const xp = store.progression.bonusXP;
+  act(() => {
+    store.setChallengesEnabled(false);
+    store.recordChallengeEvent('focus-started');
+  });
+  expect(store.challenges).toBe(before);
+  expect(store.progression.bonusXP).toBe(xp);
+  act(() => store.setChallengesEnabled(true));
+  act(() => store.recordChallengeEvent('focus-started'));
+  expect(store.progression.bonusXP).toBe(xp + 10);
+  act(() => { store.setChallengesEnabled(false); store.setChallengesEnabled(true); });
+  act(() => store.recordChallengeEvent('focus-started'));
+  expect(store.progression.bonusXP).toBe(xp + 10);
+});
+
+it('undoes a corner resize position and dimensions together as one room edit', async () => {
+  api.getRoom.mockResolvedValue({ placements: [], iso: { version: 2, w: 8, d: 8, placements: [
+    { id: 'bed', item: 'bed', gx: 3, gy: 3, dimensions: { w: 1, d: 2 }, tint: '#7799aa' },
+  ] } });
+  await boot();
+  await waitFor(() => expect(store.isoRoom.placements.some(p => p.id === 'bed')).toBe(true));
+  act(() => store.resizeIsoItem('bed', { w: 2, d: 3 }, { gx: 2, gy: 2 }));
+  expect(store.isoRoom.placements[0]).toMatchObject({ gx: 2, gy: 2, dimensions: { w: 2, d: 3 }, tint: '#7799aa' });
+  act(() => store.undoRoomEdit());
+  expect(store.isoRoom.placements[0]).toMatchObject({ gx: 3, gy: 3, dimensions: { w: 1, d: 2 } });
+  expect(store.canUndoRoomEdit).toBe(false);
+  act(() => store.redoRoomEdit());
+  expect(store.isoRoom.placements[0]).toMatchObject({ gx: 2, gy: 2, dimensions: { w: 2, d: 3 } });
+});
+
+it('keeps refused turns and desk shrinks out of room state and undo history', async () => {
+  api.getRoom.mockResolvedValue({ placements: [], iso: { version: 2, w: 12, d: 10, placements: [
+    { id: 'sofa', item: 'sofa', gx: 1, gy: 1 }, { id: 'chair', item: 'chair', gx: 1, gy: 2.5 },
+    { id: 'desk', item: 'desk', gx: 6, gy: 1, dimensions: { w: 4, d: 2 } },
+    { id: 'one', item: 'mug', gx: 8.5, gy: 1.5 }, { id: 'two', item: 'mug', gx: 9.5, gy: 1.5 },
+  ] } });
+  await boot();
+  await waitFor(() => expect(store.isoRoom.placements.some(p => p.id === 'desk')).toBe(true));
+  const before = store.isoRoom;
+  act(() => { expect(store.rotateIsoItem('sofa')).toBe(false); });
+  act(() => { expect(store.resizeIsoItem('desk', { w: 2, d: 2 })).toBe(false); });
+  expect(store.isoRoom).toBe(before);
+  expect(store.canUndoRoomEdit).toBe(false);
+  expect(store.canRedoRoomEdit).toBe(false);
+});
+
+it('refuses a furniture turn into a cabinet and allows it after the cabinet moves', async () => {
+  const shelf = { id: 'shelf', item: 'bookshelf', gx: 1, gy: 1, dimensions: { w: 3, d: .5 } };
+  const cabinet = { id: 'cabinet', item: 'wardrobe', gx: 1, gy: 2 };
+  api.getRoom.mockResolvedValue({ placements: [], iso: { version: 2, w: 8, d: 8, placements: [shelf, cabinet] } });
+  await boot();
+  await waitFor(() => expect(store.isoRoom.placements).toEqual([shelf, cabinet]));
+  act(() => store.rotateIsoItem('shelf'));
+  expect(store.isoRoom.placements).toEqual([shelf, cabinet]);
+  expect(store.toast.message).toMatch(/No room to turn/);
+  act(() => store.moveIsoItem('cabinet', 5, 2));
+  act(() => store.rotateIsoItem('shelf'));
+  expect(store.isoRoom.placements).toEqual([{ ...shelf, rot: 1 }, { ...cabinet, gx: 5 }]);
+});
 
 describe("domain subscriptions", () => {
   it("does not rerender a task consumer for a system-only toast", async () => {

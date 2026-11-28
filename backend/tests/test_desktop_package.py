@@ -1,10 +1,9 @@
-"""The committed desktop artifact gate and shared packager definition."""
+"""The desktop release artifact gate and shared packager definition."""
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
@@ -74,6 +73,15 @@ def test_package_args_are_the_single_packaging_definition():
     assert args[-1] == "desktop.py"
 
 
+@pytest.mark.parametrize("source", manifest_module.FURNITURE_RUNTIME_SOURCES)
+def test_shared_furniture_builders_invalidate_the_release_fingerprint(tmp_path, source):
+    before = source_fingerprint(tmp_path)
+    path = tmp_path / source
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("export const revised = true;\n", encoding="utf-8")
+    assert source_fingerprint(tmp_path) != before
+
+
 def test_route_package_is_bundled_and_part_of_the_release_fingerprint():
     """Moving a blueprint below backend/ must not omit it from the frozen app."""
     assert ("backend/routes/*.py", "backend/routes") in desktop_package.DATA_SPECS
@@ -97,10 +105,14 @@ def test_verify_rejects_a_stale_bundled_file(tmp_path):
 @pytest.mark.parametrize("source, changed", [
     ("desktop.py", "print('changed after packaging')\n"),
     ("frontend/vite.config.js", "export default {};\n"),
+    ("prototypes/furniture/src/models/bed-models.mjs", "export const changed = true;\n"),
+    ("prototypes/furniture/src/models/geometry.mjs", "export const changed = true;\n"),
 ])
 def test_verify_rejects_stale_desktop_or_build_source(tmp_path, source, changed):
     _manifest, _files, reader = artifact_fixture(tmp_path)
-    (tmp_path / source).write_text(changed, encoding="utf-8")
+    path = tmp_path / source
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(changed, encoding="utf-8")
 
     with pytest.raises(desktop_package.ArtifactError, match="different desktop runtime sources"):
         desktop_package.verify(tmp_path, reader_cls=reader)
@@ -129,40 +141,11 @@ def test_verify_rejects_malformed_public_manifest_fields(tmp_path, field, value)
         desktop_package.verify(tmp_path, reader_cls=reader)
 
 
-def test_changed_paths_uses_the_merge_base_range(monkeypatch, tmp_path):
-    run = Mock(return_value=Mock(stdout="frontend/src/App.jsx\n"))
-    monkeypatch.setattr(desktop_package.subprocess, "run", run)
-
-    assert desktop_package.changed_paths(tmp_path, "abc123") == {"frontend/src/App.jsx"}
-    run.assert_called_once_with(
-        ("git", "diff", "--name-only", "abc123...HEAD", "--"),
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-
-@pytest.mark.parametrize(
-    "paths, message",
-    [
-        ({"frontend/src/App.jsx"}, "runtime files changed"),
-        ({"TaskNook.exe"}, "must change together"),
-        ({"desktop-update.json"}, "must change together"),
-    ],
-)
-def test_release_pair_is_required_for_runtime_and_artifact_changes(paths, message):
-    with pytest.raises(desktop_package.ArtifactError, match=message):
-        desktop_package.require_release_pair(paths)
-
-
-def test_release_pair_accepts_a_runtime_change_with_both_artifacts():
-    desktop_package.require_release_pair(
-        {"desktop.py", "TaskNook.exe", "desktop-update.json"}
-    )
-
-
-def test_release_pair_does_not_require_a_rebuild_for_tests_only():
-    desktop_package.require_release_pair(
-        {"backend/tests/test_room.py", "frontend/src/store.test.jsx"}
-    )
+def test_catalog_binary_changes_invalidate_the_desktop_source_fingerprint(tmp_path):
+    assets = tmp_path / 'prototypes/furniture/assets'
+    assets.mkdir(parents=True)
+    model = assets / 'sofa.glb'
+    model.write_bytes(b'glTF\x02\r\nfirst model')
+    previous = source_fingerprint(tmp_path)
+    model.write_bytes(b'glTF\x02\r\nrevised model')
+    assert source_fingerprint(tmp_path) != previous

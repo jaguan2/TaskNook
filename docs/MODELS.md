@@ -1,10 +1,18 @@
+> Current rendering scope: the isometric game uses 182 authored GLB props; the character/pet rigs, separate classic 2D cottage and graphics-failure fallback remain SVG. The [classic remodel](CLASSIC_ROOM_REMODEL.md) documents its 37-item catalog and seven presets. Grid, seating, surface and palette contracts below still apply. SVG furniture construction examples describe the retained fallback. Start with [room integration](ROOM_MODEL_INTEGRATION.md), [code ownership](CODEBASE_GUIDE.md) and [current catalog sheets](model-review/catalog-3d/README.md). Supplied inspiration is indexed in [artwork references](ART_REVIEW.md).
+
 # TaskNook model spec
 
-How isometric furniture is drawn here. `docs/DESIGN.md` is the authority on
+Isometric game furniture and props now render from standalone GLBs; see
+[the live integration contract](ROOM_MODEL_INTEGRATION.md). The grid, heights,
+materials, contact and silhouette rules below still apply. Ground GLBs keep all four saved directions; see [the direction contract and layout audit](ROOM_LAYOUT_DIRECTIONS.md). `ISO_SPRITES`
+continues to own customized actors and the earlier furniture drawings used
+for explicit loading/error fallback and historical comparisons.
+
+`docs/DESIGN.md` is the authority on
 the app's *visual* decisions (composition, motion, colour, chrome); this file
 is the authority on the *models* — the `ISO_SPRITES` registry in
 `frontend/src/components/IsoItems.jsx`, its focused `Iso*Items` family modules
-(including café, plants, rugs, outdoors, lighting and seasonal sets),
+(including seating/beds, café, plants, rugs, outdoors, lighting and seasonal sets),
 and the character package in
 `frontend/src/components/character/` (body rig, hair and garment REGISTRIES,
 pose assembly — split out because the character is the fastest-growing
@@ -33,12 +41,25 @@ Valley, Unpacking, Cozy Grove). A new sprite passes all five or it isn't done.
 5. **Chunky proportions.** Oversize the readable part — a kettle's spout, a
    mug's handle — rather than staying to scale.
 
+**Visible contact is part of the silhouette.** Contents overlap the near rim of
+their container; stems enter soil; articulated parts end in a joint; uprights
+terminate in a rail, socket or planted foot. Merely making coordinates touch is
+not enough when paint order or low contrast hides the connection at room scale.
+Use broad occlusion and one readable support shape instead of adding a shadow
+that implies contact without constructing it.
+
 **Learned from:** a leaf pile whose leaves stood on end read as a *campfire*
 (fix: low, wide, leaves lying down). A kettle whose spout and handle were thin
 strokes leaving the shoulders read as *horns* (fix: cone spout one side, bail
 handle over the top). A toaster that was a white box with a dot read as a
 *bread bin* (fix: two slices poking out). All three passed every automated
 check; only looking caught them.
+
+The same review caught fruit painted wholly above its bowl, loose flower stems,
+an almost invisible desk-lamp arm, a hanging plant whose pot was lost behind its
+foliage and railing balusters without a receiving lower rail. Each model was
+technically inside its footprint; only containment, value and paint-order review
+made the physical error obvious.
 
 ---
 
@@ -73,7 +94,7 @@ piece so a new item sits correctly beside the existing ones.
 | Class | px | Examples |
 |---|---|---|
 | On a table | 9–20 | pie 9, kettle 15, mug 16, microwave 18, laptop 20 |
-| Seat height | 12–26 | log 12, cushion 13, bench 16, chair 19, haybale 26 |
+| Seat height | 12–26 | log 12, cushion 13, bench 16, chair 17, desk chair 21, haybale 26 |
 | Low furniture | 19–32 | coffeetable 19*, cafetable 21*, sidetable 28 |
 | Table / worktop | 26–40 | diningtable 26.5*, counter 29.5*, desk 30*, oven 40* |
 | Tall furniture | 76–96 | coatrack 76, floorlamp 84, wardrobe 92, bookshelf 96 |
@@ -90,12 +111,15 @@ cushion edge, a gathered fold or a throw that crosses the top and side planes.
 Do not replace these with a dense grid of decorative seams.
 
 `PaddedPanel` draws upright upholstery with a bowed crown, rounded lower
-corners and an offset shell. The armchair/sofa project it onto their back and
-arm planes; the desk chair adds a shallow waist. Rounding a footprint alone
-does not soften a tall extruded side. Keep timber structure separate: the
-upholstered seats expose their frame below the cushions, and the garden bench
-uses individual seat/back slats over an open frame. All existing `seat` heights,
-footprints and front/rear facing rules stay unchanged.
+corners and an offset shell; the desk chair adds a shallow waist. Armchairs
+and sofas use one grid-bounded hull with actual back/arm thickness. Their
+34px back meets low, setback arms; the seat cushions extend ahead of the arm
+ends. The joined shell keeps the rear crown clear without raised tabs.
+Keep timber structure separate: upholstered seats expose their frame below
+the cushions, and the garden bench
+uses individual seat/back slats over an open frame. `ISO_ITEMS` owns seat height;
+any physical height revision must update model contacts, fallback and occupant
+placement together. Footprints and front/rear facing rules stay unchanged.
 
 Chair frames leave negative space below their bowed, upholstered back rails.
 Bookshelves use a continuous dark recess behind the rails and varied books,
@@ -113,7 +137,22 @@ book trolley and open journal: the trolley's books are fixed lower-shelf art,
 while its clear upper tray is a normal catalog surface at 32 px. The journal
 uses ordinary tabletop stacking; neither piece needs special scene behavior.
 
+### Seating catalog expansion — November 14
+
+The spindle, folding and open-frame lounge chairs are standalone GLBs with
+matching SVG fallback silhouettes. Seats are 17px, 16px and 18px respectively.
+Sofas now sit at 17px with a 34px back, a shallow deck and setback arms; closed
+armchairs use an 18px cushion with the same lighter construction. Footprints and
+four-direction facing remain stable, including saved/resized sofas. The
+[seating revision](SEATING_REFRESH.md) records source owners, contact checks and
+current room/catalog captures.
+
 ### Persona proportions
+
+The [workstation/rear-hair review](CHARACTER_WORKSTATION_REVIEW.md) centres
+office-chair sitters on the real cushion, bounds keyboard arm reach, and gives
+every hairstyle authored rear artwork with restrained clump/flow texture.
+Saved furniture coordinates stay intact; unreachable keyboards use rest poses.
 
 The front face keeps the existing crown size for hair and hats, but its
 cheeks now flow through one continuous curve into a softly rounded chin.
@@ -143,8 +182,9 @@ The neckline is fitted to the top: shirt, tie and blouse have two collar
 leaves; knitwear uses a narrow curved band. `Neckline` in `garments.jsx`
 replaces the large assembly-level ellipse that covered the visible neck and
 the blazer opening. Its profile and rear treatments share the same seam.
-Hands keep the existing pose anchor, with a smaller tapered palm and thumb
-instead of a large round mass. Neither change introduces a new seated rig.
+Rest, mug and carried hands keep their existing pose anchors, with a smaller
+tapered palm and thumb instead of a large round mass. Focused workstation
+hands use the keyboard contacts described below. These retain the seated rig.
 
 Idle seated front-facing residents rest their hands toward the lap. Their
 saved `seatPose` supplies one of three authored lower-body silhouettes:
@@ -157,6 +197,13 @@ furniture contracts. `softSeat: true` is deliberate catalog metadata; generic
 flat layers such as pools, ponds, snow angels, pet beds and door mats are not
 human seats. The pose artwork lives in `character/seated.jsx`, not in
 the standing/profile body module.
+
+Tall boot shafts follow the actual seated calf angle independently of the
+foot's small turn. Standing boot geometry keeps its normal alignment. Crossed
+poses leave enough space between the soles for both feet to remain readable;
+rotating a whole boot to fit the shin would tilt the foot off its floor contact.
+The wardrobe review probes the actual filled cuff/shaft geometry at two calf
+points for both legs, across seat heights, body sizes, pants and facings.
 
 The lap pose is disabled while typing, holding a break mug, moving, being carried,
 or facing away. Arm stretch and eye-rub gestures stand down together with
@@ -181,7 +228,7 @@ repaint the bed's own duvet above the sleeper. That foreground layer is what
 makes the character look tucked in without introducing a second generic body
 or blanket model; hair, skin, body sliders and clothing remain the real saved
 look. The sleeper and cover both follow the bed's grid orientation. Other
-lie-on furniture keeps the flat pose without borrowing the bed duvet.
+lie-on furniture follows its own long axis and recline height without borrowing the bed duvet. Lying figures paint above their support; the bed's near headboard and duvet remain foreground covers.
 
 The people are not furniture and get their own numbers, in **`lib/body.js`**
 — the single home of the body's constants, half-widths, limb thicknesses and
@@ -287,7 +334,9 @@ Two rules that come out of it:
   where round caps overlap, translucent layers double into lens-shaped blobs
   and the limb reads as sausage links (v2 shipped exactly that; the owner's
   in-app screenshot caught it). Each limb stays ONE `<g>` so the
-  walk/gesture/held wrappers rotate it whole; a short sleeve ends AT the
+  walk/gesture wrappers rotate it whole. Carrying instead shares explicit
+  hip/knee/ankle anchors, with one whole-body sway and no leg rotation about
+  drawing bounds; see [pickup fit](CHARACTER_MOTION_FIT.md). A short sleeve ends AT the
   elbow, which is what makes bare forearms read. **Parts NEST, and one light
   runs through them** (owner: "it should look like one cohesive piece"): a
   limb's root is buried INSIDE the part it hangs from — the shoulder starts
@@ -386,6 +435,21 @@ the build's half-width, or it floats in a gap beside the chest.
 sit on it; `surface` makes `stacks` items rest on it. Both resolve at RENDER
 time only — the stored gx/gy never changes.
 
+Workstation contact follows those same render-only rules. A separately stacked
+computer or laptop replaces the desk's integrated laptop; moving that equipment
+off the desk restores the integrated one. Keyboard deck dimensions in
+`lib/workstations.js` are shared with the artwork. A nearby desk chair facing
+the keyboard supplies two projected hand contacts during focus, with a small
+typing movement. Other seats retain their existing poses. The resident inherits
+the chair's mirror, while soft floor seating stays undirected. Near-side desk
+chairs and their sitters paint after the desktop, including when the chair is
+empty; a wide desktop's front corner must never cover the sitter's head.
+
+The Loft and Cozy study chair cushions tuck 0.08 tile beneath the worktop and
+clear the drawer cabinet. Existing saved furniture coordinates remain intact;
+applying the preset loads its revised chair position. The figure still uses
+the established front/rear silhouette rather than a new quarter-view rig.
+
 ---
 
 ## 3. Construction
@@ -399,7 +463,7 @@ of the catalog:
 | `SoftBox` | horizontal upholstery | rounded footprint with thickness and two shaded sides |
 | `PaddedPanel` | upright upholstery | curved crown/corners, shell thickness and optional waist |
 | `PlantPot` | potted plants | taper + lip + soil (see §5) |
-| `Vessel` | cylinders | kettle, stockpot, cake — bottom ellipse, side, top ellipse |
+| `Vessel` | straight cookware | stockpot — rolled rim, straight wall, planted base |
 | `RugGround` | rugs | ground + inset lighter field, so the border is an AREA |
 | `Fringe` | rug edges | strands in GRID space, so they land at the right screen angle |
 | `Planks` | tabletops | seams; a bare slab reads as flat-pack |
@@ -422,9 +486,19 @@ hundred flat boxes looks *worse* than uniform.
 - **Derive texture from POSITION, never `Math.random`.** A scene render must
   not generate a different floor pattern.
 
+Kitchen and tabletop objects still follow the two-to-three-tone rule, but their
+materials must be identified by construction rather than a broad glossy wash.
+Metal uses rolled rims, supported handles, rivets and narrow edge catches;
+ceramic uses a foot, visible interior, wall thickness and seated lids; timber
+uses corners, end grain and thin boards; food uses irregular crowns, overlapping
+forms and cut faces. Avoid perfect domes, repeated circles and full-height white
+highlight bands—together they make unrelated materials look inflatable.
+
 ---
 
 ## 4. Colour
+
+Production beds have independent blanket, frame, sheet and pillow materials. The blanket keeps the existing tint; secondary choices are saved per bed. Restore authored material defaults before rendering another placement from a shared GLB, and pass the same colours to the sleeping foreground cover and SVG fallback. See [furniture colours](ROOM_MODEL_INTEGRATION.md#furniture-colours) for controls and data ownership.
 
 - Main material: `var(--tint, <fallback>)` via the `tinted()` helper.
 - **Shading is translucent BLACK; highlights are translucent WHITE.** Never a
@@ -470,6 +544,90 @@ furniture module; its private `PlantBase` wraps the shared pot. A bonsai
 keeps its shallow rectangular tray — that IS what a bonsai grows in.
 
 ---
+
+## Furniture cohesion
+
+`IsoSeatingItems.jsx` owns beds, dining chairs, desk chairs, armchairs and sofas.
+`IsoItems.jsx` keeps their public registry and bed-cover re-export, so scene
+consumers do not need to know their module boundary. Armchair/sofa share a
+joined upholstered hull, short warm timber feet and rounded projected caps.
+Dining chairs and bed woodwork use the same warm timber family. Tints change
+cloth surfaces while timber stays timber.
+
+The November 11 revision joins the actual projected arms and back, correcting
+the exposed ends left by the earlier upright-panel construction. The lower
+arms and higher back meet without horns in the rear view.
+Sofa cushions are 17px, armchairs 18px, desk chairs 21px, dining chairs 17px and
+bed mattresses 15px. Chair bases were lowered on November 13; the seat pad
+and occupant follow the catalog height. Bed and sleeping foreground cover reuse one duvet drawing,
+with a thin top layer and curved hanging hems rather than a solid cuboid.
+Do not change geometry/seat anchors to compensate for a cosmetic revision.
+
+The November 13 base correction lowers wooden/desk chairs to 17px/21px seats
+and 34px/37px total height. Legs and pedestal shorten; backrest height above
+the seat and the thin seat layers are preserved. Common places derive occupant
+height from the same catalog. The folding screen has three
+linen leaves joined at shared hinge axes, with grounded timber stiles. See
+[the refinement record](ROOM_MODEL_INTEGRATION.md#chair-base-correction--2026-11-13).
+
+Current furniture references: [catalog sheets](model-review/catalog-3d/README.md),
+[Loft workstation](model-review/loft-focus.webp) and
+[front/rear seating contacts](model-review/README.md). Supplied design photographs
+and their useful cues are in [artwork references](ART_REVIEW.md).
+
+## Pet size, form and growth
+
+`PET_DISPLAY_SCALE` in `lib/pets.js` applies an additional render-only species
+factor: cat 0.8, dog 1, rabbit 0.76. The SVG assembly and room contact shadow
+share it; carrying and appearance previews inherit the same artwork transform.
+These smaller silhouettes retain the ground anchor, saved adult size, growth
+stages and placement footprints. Regenerate the pet pilot's source comparisons
+before exporting meshes so its measured adult heights follow the live drawings.
+
+Pet lifecycle rules live in `lib/pets.js`, separately from the SVG artwork and
+the focus timer. New adoptions sample a permanent adult size (78–100% of the
+classic model) and one of three body forms: natural, slender or round. Profile
+allows changing the form and adult size (75–100%). Existing saves without these
+fields keep their classic adult appearance.
+
+New pets spend two days as babies and five days as teens, reaching adulthood
+after seven days. Each placement stores `growth: { ageMs, startedAt }`: elapsed
+age at the last change and an epoch-millisecond start time, or `null` when
+paused. Pausing snapshots elapsed age; resuming continues from that snapshot.
+Offline time counts while growth is enabled. Profile can select a stage or
+disable growth to keep the current age. No database migration is needed for
+these optional room JSON fields; backend validation bounds their values.
+
+Baby/teen/adult body scales are 58/82/100%, with proportionally larger heads
+for younger pets in standing, rear, resting and carried artwork. Scale around
+the existing ground anchor so feet stay planted. Forms remain within the adult
+footprint; growth never moves furniture or changes pathfinding. Room, carrying,
+Profile and room previews reuse the same appearance calculation. Body form
+changes only the torso: face, ears and paws retain their own proportions.
+
+Pet silhouettes use one connected body mass with clipped coat markings.
+Cats/dogs have one eye and a projecting muzzle in profile, two eyes in front,
+and a faceless rear. Rabbits have authored profile, rear and carried poses;
+their ears live inside the whole head's growth transform. Keep the head
+overlapping the neck and leave visible front paw tips beneath the torso.
+Corgis retain short legs in every facing. Walking torso motion lifts slightly
+while support paws stay outside that animation, preserving floor contact.
+
+`usePetGrowthClock` schedules one next-stage deadline per mounted room, catches
+up on focus/visibility changes, and cleans up on unmount. The open Profile also
+refreshes its countdown labels each minute. Do not attach a ticking interval
+to each pet or involve the focus timer provider.
+
+The art sheet includes 135 stage/form/pose combinations. Reviewed captures:
+[cats](model-review/cat-growth.webp), [dogs](model-review/dog-growth.webp) and
+[rabbits](model-review/bunny-growth.webp).
+
+The November 14 [profile/resting refinement](PET_PROFILE_REFINEMENT.md) replaces
+the upright sleeping-tail loop and oversized belly marking with grounded tucked
+poses, a clipped chest marking and connected profile anatomy. The current growth
+review sheets include six poses per age/form, including walking; the general art
+sheet retains its five-pose fixture set. `npm.cmd run qa:pet-profiles` in the
+furniture workshop checks all fifteen looks through sampled animation phases.
 
 ## 6. Motion
 
@@ -665,3 +823,9 @@ Rules, each load-bearing:
 - **Never SVG filters** (feGaussianBlur/feDropShadow): they force
   filter-region re-rasterization every animation frame — gradients are free
   GPU paint servers, filters are the CPU bill the memo'd scene avoids.
+
+## Resizable standalone furniture
+
+The bed builder in `prototypes/furniture/src/models/bed-models.mjs` is shared by the workshop export and the app's size variants. Use explicit closed geometry with fixed material roles and physical edge thicknesses; expand interior spans rather than scaling a complete bed. `furnitureDimensions.js` owns canonical tile bounds and pillow distribution for both mesh and SVG paths. The authored 2×2.8 default remains the GLB; opt-in variants use half tiles from 1×2 to 4×4. Keep seat height and character dimensions fixed, and move long-bed sleepers toward the pillow end. [Integration and controls](ROOM_MODEL_INTEGRATION.md#resizable-beds) describe persistence and renderer ownership.
+
+The shared `resizable-models.mjs` dispatch now also covers sofas, workstation desks and six shelf styles. Add supports when widening a span; distribute cushions with fixed padding thickness. Shelf contents are complete objects/stacks fitted into real board bays, with space around intermediate posts. Desktop equipment never scales with its supporting desk. Wall shelves keep their wall mounts, and height/seat/surface anchors stay fixed. The [coverage table](ROOM_MODEL_INTEGRATION.md#shelves-sofas-and-desks) records every supported type and range. All 225 supported size combinations receive closed-geometry and physical-contact checks.

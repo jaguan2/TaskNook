@@ -6,6 +6,98 @@ hint for accessible buttons), and use the bottom-left back arrow or Escape to le
 The personal home remains independently editable.
 This document records the feature direction and the remaining art work.
 
+## Occupant profiles — November 14, 2026
+
+Click another occupant's figure or name tag to open the same centered profile
+popup used by Friends. Figure buttons also support Enter/Space. All three places
+support this, including neighbours such as Ivy who are outside the Friends list.
+Your own character keeps its pickup/seat-selection controls. Profile targets are
+inactive during seat selection or a carry, so reading a profile cannot change
+your seat or intercept a drop.
+
+`CommonRoom` owns the selected identity and invocation target; the shared
+`FriendProfile` owns its native dialog lifecycle and dismissal. Known friends
+reuse their account display name/avatar. Other occupants use their authored name
+and an initial, with the same deterministic username-based facts. The existing
+30-second room clock supplies the same daily/weekly study policies. Opening a
+profile adds no timer, home-room write, camera change or chat/visit request.
+
+The selected identity stays readable if presence changes while the popup is
+open. Closing returns focus to the invoking figure/name if it still represents
+that person; if the seat now belongs to someone else, focus returns to your own
+character. The SVG scene is an accessible group containing named buttons.
+Common-room chat's capture shortcut yields to modal events, so Escape closes the
+profile while retaining an open composer and its draft. The normal room/chat
+Escape flow resumes after dismissal.
+
+Verification covers 42 focused component/data tests, lint/build and seven native
+profile browser scenarios, including all three places, name/figure/keyboard/touch
+activation, matching Friends facts, non-friend profiles, unchanged home/camera,
+chat draft retention and guest pickup/drop. Unit coverage also replaces an
+occupant in the same seat while their profile is open. The final common-room
+browser cases are rechecked after the focus-identity guard. Local structural
+self-review follows project boundaries; the shared toolkit remains unavailable.
+The matching main-channel EXE is rebuilt and package/startup checked. Evidence is
+ignored under `build/skill-verification/common-profiles/`; temporary helpers,
+browser output and test data are removed after saving the selected captures.
+
+Current popup captures: [Library occupant](screenshots/69-common-profile.webp)
+and [390px touch layout](screenshots/69-common-profile-small.webp).
+
+## Loading a place — November 13, 2026
+
+Opening a common place now shows a named loading screen with progress from that
+place's actual image requests. Return home and Escape remain available, and the
+focus timer stays usable. The lazy scene chunk has the same feedback before
+model preparation can begin. The strings are translated in all five languages.
+
+`CommonRoomEntry` resolves the authored props and leases each unique image from
+the existing `catalogImages` cache before mounting `CommonRoom`. Both paths use
+`commonPropModelOptions`, so preparation includes the same colour, rotation and
+desk equipment as the final scene. Repeated furniture shares work. This avoids
+first drawing hundreds of legacy furniture SVG elements and then replacing them
+as model renders finish. The existing bounded cache and serialized renderer
+still own URLs, source meshes and GPU mutation.
+
+Progress belongs to this place: a drawer or an abandoned visit cannot hold its
+loading screen open. Unmounting releases preparation leases; late work cannot
+reopen a cancelled visit. Errors settle to the existing SVG fallback and Retry
+models action. Once opened, a place stays mounted through retries and seat
+changes. A fully cached return opens immediately without an artificial delay.
+The seat hint's five seconds begin when the scene appears. Entry and cancellation
+use the existing visit state; home layout/camera and timer state stay with their
+existing owners.
+
+The same local Edge measurement before/after this change recorded Grand Library
+first entry at approximately **2.15s → 1.08s**, with cached returns **0.23s →
+0.26s**. Both scenes had 126 catalog model placements and roughly 5,070 final
+DOM nodes. Long tasks over 50ms fell from five to two during the first visit.
+These are single-run development-machine observations, including navigation and
+a 100ms screenshot-settling interval; they are not a WebView2 hardware benchmark.
+The architecture and resident artwork still have their normal mounting cost.
+
+Verification passes 1,643 frontend tests (one optional generator skipped), lint,
+build and 17 browser scenarios across loading, existing model integration and
+startup/small-window smoke coverage. New cases hold an actual Library asset or
+the lazy chunk, test partial progress, cancel a visit, open Willow Pond while an
+old Library request is pending, and retry a failed model without resetting the
+guest. Unit tests also cover StrictMode, unrelated requests, warm entry and image
+disposal. Structural self-review follows the local project boundaries because
+the separately installed shared toolkit is unavailable.
+
+Current loading captures: [desktop](screenshots/67-room-loading.webp) and
+[390px window](screenshots/67-room-loading-small.webp). They come from
+`e2e/room-loading.spec.mjs` with a real isolated backend and a deliberately held
+runner GLB, rather than a simulated screen. Running that test recreates both PNGs
+under its Playwright output directory; the documentation copies are WebP.
+
+Main-channel desktop build `44bf3b449ae840379f9f929fd32e501a` matches its source,
+embedded bundle and update manifest and passes its isolated frozen self-test.
+Evidence is kept under ignored `build/skill-verification/room-loading/`;
+temporary capture helpers, raw outputs and disposable databases are removed.
+
+## Shared visit behavior
+
 Each place card names everyone currently in its live simulated gathering before
 you join. Inside, close-set labels identify every seated neighbour and mark your
 own character as `You`; each neighbour's outlined heart fills with the existing
@@ -291,6 +383,32 @@ long occluders where needed. Generalise only after that scene reads correctly.
 Seat interaction uses the projected seat anchors/hit regions. It does not
 need to infer a floor from a pointer and run the home grid-drag engine.
 That is a substantial benefit of limiting interaction to seat selection.
+
+## Pond wildlife
+
+Willow Pond has two authored ducks. The mallard follows a closed swim loop;
+the cream duck leaves by the southwest bank, walks onto the visible lawn beside
+the terrace, and returns along the same corridor. `lib/commonWildlife.js`
+owns their fixed routes relative to the pond prop. These are scene wildlife,
+separate from adopted pets and the editable-home wandering engine.
+
+`CommonWildlife.jsx` draws swimming and walking poses. Browser CSS keyframes
+interpolate locations and switch facing/pose at the authored waypoints; there
+are no JavaScript animation timers or frame-driven React updates. All layers
+share the route's period and phase. Reduced motion shows the authored starting
+pose; widget pause preserves animation progress. Switching reduced motion off
+starts the route again. Leaving the place removes its animation styles.
+
+The garden paints flat surfaces (including water) before ducks, followed by
+bank props, furniture and people. Routes stay clear of seats and use the
+authored bank exit rather than choosing random destinations. Review the
+visible land leg as well as water containment: the first short landing path
+was hidden behind the bench and was extended into the clear lawn.
+
+The production-browser regression samples each route against the actual SVG
+water fill, checks the shore excursion and reduced motion, and verifies that
+visiting does not modify the home layout. Captures:
+[Willow Pond](screenshots/43-willow-pond.webp), [occupied places](screenshots/44-willow-pond-seats.webp).
 
 ## Delivery and visual acceptance
 

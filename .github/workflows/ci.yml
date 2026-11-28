@@ -3,11 +3,14 @@ name: CI
 on:
   push:
     # Dev work is covered by its pull request. Running again for the branch
-    # push duplicated the complete five-job suite for every PR update.
+    # push duplicated the complete suite for every PR update.
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 # A newer commit makes an in-flight run for the same branch or PR obsolete.
 concurrency:
@@ -32,6 +35,24 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  catalog-models:
+    name: Standalone catalog (geometry + GLB validation)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: prototypes/furniture
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: prototypes/furniture/package-lock.json
+      - run: npm ci
+      # Validate the supplied assets against source; do not regenerate first
+      # and accidentally hide a stale or missing committed GLB.
+      - run: npm test
 
   backend:
     name: Backend (pytest)
@@ -99,12 +120,19 @@ jobs:
       - run: pip install -r backend/requirements.txt
       - run: npm test
         working-directory: e2e
+      - run: npm ci
+        working-directory: prototypes/furniture
+      - name: Review fresh production pet growth and character art
+        run: npm run qa:source-art
+        working-directory: prototypes/furniture
       - name: Upload browser failure evidence
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: browser-smoke-failure
-          path: e2e/test-results
+          path: |
+            e2e/test-results
+            build/skill-verification/character-pet-review
           retention-days: 7
 
   # The one that matters most. `npm run build` and `import app` can both pass
@@ -114,8 +142,6 @@ jobs:
   windows-exe:
     name: Windows .exe smoke test
     runs-on: windows-latest
-    env:
-      ARTIFACT_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -134,20 +160,6 @@ jobs:
       - run: npm run build
         working-directory: frontend
       - run: pip install -r requirements-desktop-build.txt
-      - name: Verify the committed download before replacing it
-        run: python scripts/desktop_package.py verify --base "$env:ARTIFACT_BASE_SHA"
-      - name: Run the committed exe's self-test
-        shell: pwsh
-        env:
-          TASKNOOK_SELFTEST: "1"
-          PORT: "5098"
-        run: |
-          $p = Start-Process ".\TaskNook.exe" -PassThru
-          if (-not $p.WaitForExit(180000)) {
-            $p.Kill(); throw "Committed TaskNook.exe hung (likely an error dialog)."
-          }
-          if ($p.ExitCode -ne 0) { throw "Committed TaskNook.exe failed: exit $($p.ExitCode)" }
-          Write-Host "committed exe self-test passed"
       - name: Build a fresh TaskNook.exe from the shared package definition
         run: python scripts/desktop_package.py build
       - name: Verify the fresh package and published manifest
@@ -158,9 +170,51 @@ jobs:
           TASKNOOK_SELFTEST: "1"
           PORT: "5099"
         run: |
-          $p = Start-Process ".\TaskNook.exe" -PassThru
+          $verificationRoot = Join-Path $env:RUNNER_TEMP "tasknook-selftest"
+          New-Item -ItemType Directory -Force -Path $verificationRoot | Out-Null
+          $env:TASKNOOK_DB = Join-Path $verificationRoot "selftest.db"
+          $env:LOCALAPPDATA = Join-Path $verificationRoot "localappdata"
+          $env:TASKNOOK_NO_UPDATE_CHECK = "1"
+          $p = Start-Process ".\TaskNook.exe" -WindowStyle Hidden -PassThru
           if (-not $p.WaitForExit(180000)) {
             $p.Kill(); throw "TaskNook.exe hung (likely an error dialog)."
           }
           if ($p.ExitCode -ne 0) { throw "TaskNook.exe failed: exit $($p.ExitCode)" }
           Write-Host "exe self-test passed"
+      - name: Retain the verified desktop download
+        uses: actions/upload-artifact@v7
+        with:
+          name: tasknook-windows
+          path: |
+            TaskNook.exe
+            desktop-update.json
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish verified Windows release
+    needs: [frontend, catalog-models, backend, migrations-in-sync, browser-smoke, windows-exe]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: tasknook-windows
+          path: release
+      - name: Publish both assets from this successful run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          main_sha=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')
+          if [ "$main_sha" != "$GITHUB_SHA" ]; then
+            echo "A newer main commit exists; skipping this superseded release."
+            exit 0
+          fi
+          tag="desktop-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          printf 'Verified Windows build from commit %s.\n\nDownload TaskNook.exe below. Existing tasks and settings remain in your local app data folder.\n' "$GITHUB_SHA" > release/notes.md
+          gh release create "$tag" release/TaskNook.exe release/desktop-update.json \
+            --repo "$GH_REPO" --target "$GITHUB_SHA" --latest \
+            --title "TaskNook desktop ${GITHUB_RUN_NUMBER}" --notes-file release/notes.md
