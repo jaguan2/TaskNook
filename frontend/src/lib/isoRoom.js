@@ -1,3 +1,40 @@
+import { footprintFree, normalizePartitions, wallSegment, normalizeMask, cutsToMask } from './isoFloorPlan';
+
+export {
+  CUT_CORNERS,
+  cutRect,
+  tileOn,
+  footprintFree,
+  lipRuns,
+  wallRuns,
+  exteriorWallHeight,
+  partitionKey,
+  normalizePartitions,
+  partitionRuns,
+  partitionPieces,
+  wallSegment,
+  normalizeMask,
+  cutsToMask,
+} from './isoFloorPlan';
+
+import { normalizeRot, footOf, snapHalf, footprintsOverlap } from './isoFootprints';
+
+export {
+  ROTATIONS,
+  rotationsFor,
+  normalizeRot,
+  nextRot,
+  footOf,
+  snapHalf,
+  footprintsOverlap,
+  occupiedIsoFootprints,
+  occupiedIsoTiles,
+} from './isoFootprints';
+
+import { isoDepth } from './isoSceneOrder';
+
+export { isoDepth, sortIso, sortIsoScene } from './isoSceneOrder';
+
 import { furnitureFacingRotation } from "./furnitureFacing";
 // The isometric room's decoration model: a resizable W×D tile floor and
 // items placed ON the grid as { id, item, gx, gy, tint? } (tile coordinates,
@@ -19,7 +56,7 @@ import {
   envHasWalls,
   envOf,
   isStorableLook,
-} from "./isoCatalog";
+} from './isoCatalog';
 
 export {
   BUNNY_COATS,
@@ -42,10 +79,12 @@ export {
   petLooksFor,
   petTemper,
   wallModeOf,
-} from "./isoCatalog";
+} from './isoCatalog';
 
 export const ISO_SIZE_MIN = 3;
+
 export const ISO_SIZE_MAX = 48;
+
 export const DEFAULT_ISO_SIZE = { w: 9, d: 7 };
 // Versioned because normalization occasionally needs to repair an old saved
 // arrangement without forever overriding choices the user makes afterward.
@@ -54,13 +93,7 @@ export const ISO_LAYOUT_VERSION = 2;
 // rasterize; scene memoization, camera transforms and dense-scene motion
 // treatment handle separate performance costs.
 export const ISO_MAX_ITEMS = 150;
-// Irregular floors, the full Sims way: a TILE MASK. `mask` is d row-strings
-// of w chars ("1" = floor, "0" = void) painted in the panel's floor-plan
-// grid; walls and the front lip are computed per tile edge, so ANY drawn
-// shape gets correct geometry. A missing mask means a full rectangle (and
-// an all-"1" mask normalises back to missing). Legacy corner-cut saves are
-// converted to masks on validation.
-export const CUT_CORNERS = ["back", "right", "left", "front"];
+
 const TINT_RE = /^#[0-9a-f]{6}$/i;
 
 /** Is `placement`'s centre inside `other`'s footprint? */
@@ -328,277 +361,10 @@ export function surfaceFor(placement, placements) {
 
 export const ISO_ITEM_KEYS = Object.keys(ISO_ITEMS);
 
-/** Saved turns: 0 = south, 1 = east, 2 = north, 3 = west for +Z-front models.
- * Odd turns transpose the footprint; rear turns use the GLB's actual geometry.
- * Wall mounts and customized SVG actors keep their two supported orientations. */
-export const ROTATIONS = [0, 1, 2, 3];
-
-export function rotationsFor(itemKey) {
-  const item = ISO_ITEMS[itemKey];
-  return !item || item.wall || item.persona || item.roamer ? 2 : 4;
-}
-
-/** Coerce any stored rot into one this item can actually be drawn in. */
-export function normalizeRot(itemKey, rot) {
-  const n = Number.isInteger(rot) ? ((rot % 4) + 4) % 4 : 0;
-  return n < rotationsFor(itemKey) ? n : n % 2;
-}
-
-/** The next rotation the ⟳ button should step to. */
-export const nextRot = (itemKey, rot = 0) =>
-  (normalizeRot(itemKey, rot) + 1) % rotationsFor(itemKey);
-
-/** Footprint for a rotation. Odd turns transpose it; a half turn doesn't
- *  change which tiles are covered, only which way the thing looks. */
-export const footOf = (itemOrPlacement, rot) => {
-  const placement = typeof itemOrPlacement === 'object' ? itemOrPlacement : null;
-  const itemKey = placement ? placement.item : itemOrPlacement;
-  const dimensions = placement && cleanFurnitureDimensions(itemKey, placement.dimensions);
-  const f = dimensions ? [dimensions.w, dimensions.d] : ISO_ITEMS[itemKey]?.foot || [1, 1];
-  const rotation = rot ?? placement?.rot ?? 0;
-  return rotation % 2 ? [f[1], f[0]] : f;
-};
-
-/** Half-tile snapping: fine enough to feel free, aligned enough to feel tidy. */
-export const snapHalf = (v) => Math.round(v * 2) / 2;
-
 export const clampIsoSize = (v) =>
   Math.max(ISO_SIZE_MIN, Math.min(ISO_SIZE_MAX, Math.round(Number(v) || DEFAULT_ISO_SIZE.w)));
 
 const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-
-/** The grid-space rectangle a corner cut removes, as {x0,y0,x1,y1}. */
-export function cutRect(cut, size) {
-  const { w, d } = size;
-  switch (cut.corner) {
-    case "back":
-      return { x0: 0, y0: 0, x1: cut.cw, y1: cut.cd };
-    case "right":
-      return { x0: w - cut.cw, y0: 0, x1: w, y1: cut.cd };
-    case "left":
-      return { x0: 0, y0: d - cut.cd, x1: cut.cw, y1: d };
-    case "front":
-      return { x0: w - cut.cw, y0: d - cut.cd, x1: w, y1: d };
-    default:
-      return { x0: 0, y0: 0, x1: 0, y1: 0 };
-  }
-}
-
-/** Is integer tile (x,y) part of the floor? */
-export function tileOn(size, x, y) {
-  if (x < 0 || y < 0 || x >= size.w || y >= size.d) return false;
-  if (!size.mask) return true;
-  return size.mask[y]?.[x] === "1";
-}
-
-/** Does a footprint cross any user-drawn interior wall segment? */
-function crossesPartition(gx, gy, foot, size) {
-  if (!Array.isArray(size.partitions) || !size.partitions.length) return false;
-  const right = gx + foot[0];
-  const front = gy + foot[1];
-  for (const key of size.partitions) {
-    if (typeof key !== "string") continue;
-    const [plane, atRaw, fromRaw, extra] = key.split(":");
-    const at = Number(atRaw);
-    const from = Number(fromRaw);
-    if (extra !== undefined || !Number.isInteger(at) || !Number.isInteger(from)) continue;
-    if (plane === "gy") {
-      if (gy < at && front > at && gx < from + 1 && right > from) return true;
-    } else if (plane === "gx") {
-      if (gx < at && right > at && gy < from + 1 && front > from) return true;
-    }
-  }
-  return false;
-}
-
-/** Is a whole footprint on floor and clear of drawn interior walls? */
-export function footprintFree(gx, gy, foot, size) {
-  if (gx < 0 || gy < 0 || gx + foot[0] > size.w || gy + foot[1] > size.d) return false;
-  const x1 = Math.ceil(gx + foot[0]) - 1;
-  const y1 = Math.ceil(gy + foot[1]) - 1;
-  for (let x = Math.floor(gx); x <= x1; x++) {
-    for (let y = Math.floor(gy); y <= y1; y++) {
-      if (!tileOn(size, x, y)) return false;
-    }
-  }
-  return !crossesPartition(gx, gy, foot, size);
-}
-
-/** Front-lip edges (the floor slab's viewer-facing rim) — correct for ANY
- *  mask, including the rim around a hole punched in the middle of the lot.
- *  plane "gy": along a gy line at `at`, spanning gx from→to; "gx" mirrored. */
-export function lipRuns(size) {
-  const runs = [];
-  for (let y = 0; y <= size.d; y++) {
-    let start = null;
-    for (let x = 0; x <= size.w; x++) {
-      const edge = x < size.w && tileOn(size, x, y - 1) && !tileOn(size, x, y);
-      if (edge && start === null) start = x;
-      if (!edge && start !== null) {
-        runs.push({ plane: "gy", at: y, from: start, to: x });
-        start = null;
-      }
-    }
-  }
-  for (let x = 0; x <= size.w; x++) {
-    let start = null;
-    for (let y = 0; y <= size.d; y++) {
-      const edge = y < size.d && tileOn(size, x - 1, y) && !tileOn(size, x, y);
-      if (edge && start === null) start = y;
-      if (!edge && start !== null) {
-        runs.push({ plane: "gx", at: x, from: start, to: y });
-        start = null;
-      }
-    }
-  }
-  return runs;
-}
-
-/** Consecutive lines sharing a wall position merge into one plane. */
-function mergeWallRuns(line, plane, len) {
-  const runs = [];
-  let start = 0;
-  while (start < len) {
-    if (line[start] === null) {
-      start++;
-      continue;
-    }
-    let end = start + 1;
-    while (end < len && line[end] === line[start]) end++;
-    runs.push({ plane, at: line[start], from: start, to: end });
-    start = end;
-  }
-  return runs;
-}
-
-/**
- * Wall planes to draw, farthest first — the lot's BACK SILHOUETTE only: the
- * first floor tile you meet walking away from the camera along each column
- * (gy walls) and row (gx walls).
- *
- * This used to wall EVERY far-facing edge, which is wrong the moment a floor
- * plan isn't a rectangle. A wall's face is visible through the void it faces,
- * and it stands 118px tall — so a notch painted anywhere but the true back
- * raised a full-height slab through the middle of the room, with only a tile's
- * worth of floor behind it to hide the bottom. Walls belong where there is
- * nothing behind them; a hole in the floor is a hole, and its near rim
- * (`lipRuns`) is all you can actually see of it from here.
- */
-export function wallRuns(size) {
-  const backY = [];
-  for (let x = 0; x < size.w; x++) {
-    let y = 0;
-    while (y < size.d && !tileOn(size, x, y)) y++;
-    backY[x] = y < size.d ? y : null; // a column with no floor gets no wall
-  }
-  const backX = [];
-  for (let y = 0; y < size.d; y++) {
-    let x = 0;
-    while (x < size.w && !tileOn(size, x, y)) x++;
-    backX[y] = x < size.w ? x : null;
-  }
-  return [
-    ...mergeWallRuns(backY, "gy", size.w),
-    ...mergeWallRuns(backX, "gx", size.d),
-  ].sort((a, b) => a.at - b.at);
-}
-
-/** Full-height walls define the room's two original back axes. A later step
- *  in an asymmetric silhouette is a cutaway edge: keeping it low prevents a
- *  recessed wing from becoming a second facade that appears to fall into the
- *  surrounding void. */
-export function exteriorWallHeight(run, fullHeight) {
-  return run.at > 0 ? Math.min(fullHeight, 48) : fullHeight;
-}
-
-/** One user-drawn interior wall unit. `gy:at:from` spans one tile along gx;
- *  `gx:at:from` spans one tile along gy. Outer walls remain environment
- *  architecture, so partitions are restricted to lines strictly inside the
- *  floor and require floor on both sides. */
-export const partitionKey = (plane, at, from) => `${plane}:${at}:${from}`;
-
-export function normalizePartitions(raw, size) {
-  if (!Array.isArray(raw)) return [];
-  const clean = new Set();
-  for (const value of raw) {
-    if (typeof value !== "string") continue;
-    const [plane, atRaw, fromRaw, extra] = value.split(":");
-    if (extra !== undefined || !["gx", "gy"].includes(plane)) continue;
-    const at = Number(atRaw);
-    const from = Number(fromRaw);
-    if (!Number.isInteger(at) || !Number.isInteger(from)) continue;
-    const valid =
-      plane === "gy"
-        ? at > 0 && at < size.d && from >= 0 && from < size.w &&
-          tileOn(size, from, at - 1) && tileOn(size, from, at)
-        : at > 0 && at < size.w && from >= 0 && from < size.d &&
-          tileOn(size, at - 1, from) && tileOn(size, at, from);
-    if (valid) clean.add(partitionKey(plane, at, from));
-  }
-  return [...clean].sort();
-}
-
-/** Merge adjacent wall units into planes so a long drawn wall is one SVG
- * polygon rather than one polygon per floor cell. */
-export function partitionRuns(size) {
-  const units = normalizePartitions(size.partitions, size).map((key) => {
-    const [plane, at, from] = key.split(":");
-    return { plane, at: Number(at), from: Number(from) };
-  });
-  const groups = new Map();
-  for (const unit of units) {
-    const key = `${unit.plane}:${unit.at}`;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(unit.from);
-  }
-  const runs = [];
-  for (const [key, values] of groups) {
-    const [plane, atRaw] = key.split(":");
-    const sorted = [...values].sort((a, b) => a - b);
-    let start = sorted[0];
-    let end = start + 1;
-    for (const from of sorted.slice(1)) {
-      if (from === end) end += 1;
-      else {
-        runs.push({ plane, at: Number(atRaw), from: start, to: end, partition: true });
-        start = from;
-        end = from + 1;
-      }
-    }
-    if (start !== undefined) {
-      runs.push({ plane, at: Number(atRaw), from: start, to: end, partition: true });
-    }
-  }
-  return runs.sort((a, b) => a.at - b.at || a.from - b.from);
-}
-
-/** Renderable interior architecture. Solid wall units merge independently
- * from passable arch units, so dragging the Arch tool across several edges
- * produces one generous opening instead of a row of narrow arches. */
-export function partitionPieces(size) {
-  const arches = normalizePartitions(size.arches, size);
-  const archSet = new Set(arches);
-  const walls = partitionRuns({
-    ...size,
-    partitions: normalizePartitions(size.partitions, size).filter((key) => !archSet.has(key)),
-  });
-  const archRuns = partitionRuns({ ...size, partitions: arches }).map((run) => ({
-    ...run,
-    arch: true,
-  }));
-  return [...walls, ...archRuns].sort(
-    (a, b) => a.at - b.at || a.from - b.from || Number(a.arch) - Number(b.arch)
-  );
-}
-
-/** The longest wall run sitting on the ORIGINAL wall line (gy 0 for the
- *  right wall, gx 0 for the left) — where wall items may slide. */
-export function wallSegment(side, size) {
-  const plane = side === "right" ? "gy" : "gx";
-  const candidates = wallRuns(size).filter((r) => r.plane === plane && r.at === 0);
-  if (!candidates.length) return { from: 0, to: 0 };
-  return candidates.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a));
-}
 
 /** Bounds/wall clamp only — mask validity is the caller's job (drags simply
  *  refuse to enter void tiles; validation relocates or drops). */
@@ -623,19 +389,6 @@ export function clampIsoPlacement(itemOrPlacement, gx, gy, size, rot) {
     gx: clampNum(gx, 0, size.w - f[0]),
     gy: clampNum(gy, 0, size.d - f[1]),
   };
-}
-
-/** Nearest half-snapped spot whose footprint is fully on floor, or null. */
-/** Do two placements' footprints overlap on the floor? */
-export function footprintsOverlap(a, b) {
-  const af = footOf(a);
-  const bf = footOf(b);
-  return (
-    a.gx < b.gx + bf[0] &&
-    b.gx < a.gx + af[0] &&
-    a.gy < b.gy + bf[1] &&
-    b.gy < a.gy + af[1]
-  );
 }
 
 function overlapArea(a, b) {
@@ -911,17 +664,25 @@ export function spotIsClear(gx, gy, itemOrPlacement, rot, size, placements) {
  *  `placements` to also require it be clear of the furniture already there. */
 export function findFreeSpot(itemOrPlacement, rot, size, nearGx, nearGy, placements = null) {
   const f = footOf(itemOrPlacement, rot);
+  const fits = (gx, gy) => placements
+    ? spotIsClear(gx, gy, itemOrPlacement, rot, size, placements)
+    : footprintFree(gx, gy, f, size);
+  // An exact legal half-grid position cannot be improved. This is the common
+  // case when adding a piece; do not inspect every other tile in a large room.
+  if (Number.isFinite(nearGx) && Number.isFinite(nearGy)
+    && Number.isInteger(nearGx * 2) && Number.isInteger(nearGy * 2)
+    && nearGx >= 0 && nearGy >= 0 && nearGx <= size.w - f[0] && nearGy <= size.d - f[1]
+    && fits(nearGx, nearGy)) return { gx: Math.max(0, nearGx), gy: Math.max(0, nearGy) };
   let best = null;
   let bestDist = Infinity;
   for (let x = 0; x <= (size.w - f[0]) * 2; x++) {
     for (let y = 0; y <= (size.d - f[1]) * 2; y++) {
       const gx = x / 2;
       const gy = y / 2;
-      const ok = placements
-        ? spotIsClear(gx, gy, itemOrPlacement, rot, size, placements)
-        : footprintFree(gx, gy, f, size);
-      if (!ok) continue;
       const dist = (gx - nearGx) ** 2 + (gy - nearGy) ** 2;
+      // Equal distances retain the first x/y candidate, preserving placement
+      // tie-breaking without paying for collision checks that cannot win.
+      if (dist >= bestDist || !fits(gx, gy)) continue;
       if (dist < bestDist) {
         bestDist = dist;
         best = { gx, gy };
@@ -931,174 +692,8 @@ export function findFreeSpot(itemOrPlacement, rot, size, nearGx, nearGy, placeme
   return best;
 }
 
-const fullRow = (w) => "1".repeat(w);
-
-/** Coerce a mask into d rows × w chars of 0/1, or undefined for full floor. */
-export function normalizeMask(raw, w, d) {
-  if (!Array.isArray(raw)) return undefined;
-  const rows = [];
-  let anyOn = false;
-  let anyOff = false;
-  for (let y = 0; y < d; y++) {
-    const src = typeof raw[y] === "string" ? raw[y] : "";
-    let row = "";
-    for (let x = 0; x < w; x++) {
-      const on = src[x] !== "0";
-      row += on ? "1" : "0";
-      if (on) anyOn = true;
-      else anyOff = true;
-    }
-    rows.push(row);
-  }
-  if (!anyOn) return undefined; // an all-void floor is no floor at all
-  return anyOff ? rows : undefined;
-}
-
-/** Legacy corner-cut saves → the equivalent mask. */
-export function cutsToMask(cuts, w, d) {
-  if (!Array.isArray(cuts) || !cuts.length) return undefined;
-  const rows = Array.from({ length: d }, () => fullRow(w).split(""));
-  for (const c of cuts) {
-    if (!c || !CUT_CORNERS.includes(c.corner)) continue;
-    const r = cutRect({ ...c, cw: Number(c.cw) || 0, cd: Number(c.cd) || 0 }, { w, d });
-    for (let y = Math.max(0, r.y0); y < Math.min(d, r.y1); y++) {
-      for (let x = Math.max(0, r.x0); x < Math.min(w, r.x1); x++) {
-        rows[y][x] = "0";
-      }
-    }
-  }
-  return normalizeMask(rows.map((r) => r.join("")), w, d);
-}
-
-/** A placement's painter's depth: its footprint's FRONT corner. */
-export function isoDepth(p) {
-  const f = footOf(p);
-  return p.gx + f[0] + p.gy + f[1];
-}
-
-const placementDepth = (p) => (Number.isFinite(p._depth) ? p._depth : isoDepth(p));
-
-const placementLayer = (p) => {
-  // Unknown items are skipped by the renderer — but the SORT runs first, so
-  // an unguarded lookup here would throw before that guard gets a chance.
-  const item = ISO_ITEMS[p.item];
-  if (!item) return 0;
-  return item.wall ? -2 : item.layer || 0;
-};
-
-/** Painter's order: wall decor first (it hangs behind everything), then flat
- *  rugs, then by the front corner's depth. */
-export function sortIso(placements) {
-  // `_depth` is a render-time override for something riding ON another item.
-  // Depth is the FRONT CORNER, so centring a small thing on a big one puts its
-  // corner further back than the host's: a 0.8×0.8 resident on a 2×0.85 sofa
-  // scores 4.875 against the sofa's 5.35 and gets drawn behind it — you saw
-  // the top of their head over the backrest. The old fix nudged them +0.15
-  // toward the viewer, which is only ever enough when the seat is about the
-  // person's own size (a stool). Riders now inherit their host's depth plus an
-  // epsilon, so they sort just in front of it without moving off the cushion.
-  return [...placements].sort(
-    (a, b) =>
-      placementLayer(a) - placementLayer(b) ||
-      placementDepth(a) - placementDepth(b) ||
-      String(a.id).localeCompare(String(b.id))
-  );
-}
-
-/** Put opaque interior walls into the same painter's order as furniture.
- *  A run's near end is its front corner, matching `isoDepth` for an item.
- *  This is the cutaway-room rule: furniture beyond a divider paints first
- *  and is hidden by it, while furniture closer to the viewer paints later. */
-export function sortIsoScene(placements, partitions = []) {
-  // A long opaque wall cannot have one correct painter depth: its left end
-  // may be behind a chair while its right end is in front of another. Split
-  // SOLID runs into local one-edge panels for sorting, while metadata tells
-  // PartitionWall to draw end strokes only at the original run boundaries.
-  // Arches remain merged so one dragged opening keeps one continuous curve.
-  const localPartitions = partitions.flatMap((partition) => {
-    if (partition.arch || partition.to - partition.from <= 1) return [partition];
-    return Array.from({ length: partition.to - partition.from }, (_, index) => ({
-      ...partition,
-      from: partition.from + index,
-      to: partition.from + index + 1,
-      segmentStart: index === 0,
-      segmentEnd: index === partition.to - partition.from - 1,
-    }));
-  });
-  return [
-    ...placements.map((placement) => ({
-      kind: "item",
-      key: `item:${placement.id}`,
-      placement,
-      layer: placementLayer(placement),
-      depth: placementDepth(placement),
-      tie: 1,
-    })),
-    ...localPartitions.map((partition, index) => ({
-      kind: "partition",
-      key: `partition:${partition.plane}:${partition.at}:${partition.from}:${index}`,
-      partition,
-      layer: 0,
-      depth: partition.at + partition.to,
-      // At an exact depth tie, the item is on the viewer's side of the wall.
-      tie: 0,
-    })),
-  ].sort(
-    (a, b) =>
-      a.layer - b.layer ||
-      a.depth - b.depth ||
-      a.tie - b.tie ||
-      a.key.localeCompare(b.key)
-  );
-}
-
-/** Connected furniture footprints for the floor-plan editor. Coordinates are
- *  expanded to every touched tile because placements may sit on half-steps.
- *  Keeping each placement intact lets the UI draw a bed as one 2x3 block
- *  instead of six unrelated occupancy marks. */
-export function occupiedIsoFootprints(placements = [], size = {}) {
-  const maxX = Number.isFinite(size.w) ? size.w : Infinity;
-  const maxY = Number.isFinite(size.d) ? size.d : Infinity;
-  return placements.flatMap((placement, index) => {
-    const item = ISO_ITEMS[placement.item];
-    if (!item || item.wall) return [];
-    const [fw, fd] = footOf(placement);
-    const x0 = Math.max(0, Math.floor(placement.gx));
-    const y0 = Math.max(0, Math.floor(placement.gy));
-    const x1 = Math.min(maxX, Math.ceil(placement.gx + fw));
-    const y1 = Math.min(maxY, Math.ceil(placement.gy + fd));
-    if (x1 <= x0 || y1 <= y0) return [];
-    return [{
-      id: placement.id || `${placement.item}-${index}`,
-      item: placement.item,
-      label: item.label,
-      icon: item.icon,
-      x: x0,
-      y: y0,
-      w: x1 - x0,
-      d: y1 - y0,
-    }];
-  });
-}
-
-/** Tile lookup used for warnings and accessible descriptions. Wall decor is
- *  excluded because it hangs above the plan rather than using a floor tile. */
-export function occupiedIsoTiles(placements = []) {
-  const occupied = new Map();
-  for (const footprint of occupiedIsoFootprints(placements)) {
-    for (let y = footprint.y; y < footprint.y + footprint.d; y++) {
-      for (let x = footprint.x; x < footprint.x + footprint.w; x++) {
-        const key = `${x}:${y}`;
-        const labels = occupied.get(key) || [];
-        if (!labels.includes(footprint.label)) labels.push(footprint.label);
-        occupied.set(key, labels);
-      }
-    }
-  }
-  return occupied;
-}
-
 let idCounter = 0;
+
 function makeId() {
   idCounter += 1;
   return `i${Date.now().toString(36)}${idCounter}`;
@@ -1333,3 +928,24 @@ export function isoPresetLayout(key) {
 export function defaultIsoLayout() {
   return validateIsoLayout(isoPresetLayout(DEFAULT_ISO_PRESET));
 }
+
+/**
+ * May this placement be walked RIGHT NOW? ONE rule with two call sites that
+ * must agree: the drag handler (may I start a walk order?) and the sprite (do I
+ * offer a grab cursor?). A cursor on something that won't walk is a lie, and a
+ * placement that walks without one is undiscoverable — so neither side gets to
+ * hold its own copy of the condition.
+ *
+ * `editMode` belongs in here rather than at the call sites, which is what the
+ * first cut got wrong: in Decorate a drag MOVES things, so the handler took the
+ * edit path while the sprite went on advertising a walk. Unreachable while
+ * visiting (never editable) and immediately visible at home.
+ */
+export const walkableBy = (p, { editMode, walkId, walkPersonas }) =>
+  !editMode &&
+  // At home (`walkPersonas`) the PETS are yours too — a cat you can't pick
+  // up in your own room reads as someone else's cat (owner request,
+  // 2026-08-18). While visiting, only your guest placement (`walkId`) walks.
+  (walkPersonas
+    ? !!(ISO_ITEMS[p.item]?.persona || ISO_ITEMS[p.item]?.roamer)
+    : walkId != null && p.id === walkId);

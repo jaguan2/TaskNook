@@ -32,11 +32,11 @@ TaskNook/
 │   └── src/
 │       ├── main.jsx      # Entry; <ErrorBoundary><StoreProvider><TimerProvider><App/>
 │       ├── App.jsx       # Shell: cottage scene, dock, drawers, HUD cards
-│       ├── store.jsx     # Domain-context composition: account, tasks, social + room
+│       ├── store.jsx     # Account/task/home orchestration and domain-context composition
 │       ├── storeContexts.jsx # Stable domain contexts + narrow consumer hooks
 │       ├── timer.jsx     # The focus timer, in its OWN provider (see below) —
 │       │                 #   its 1Hz tick must not re-render the whole app
-│       ├── hooks/        # Reusable hooks + focused state controllers and tests
+│       ├── hooks/        # Weather, music, chat and other focused state controllers/tests
 │       ├── services/     # Browser/external-system boundaries + colocated tests
 │       │   ├── api.js        # fetch wrapper; token in guarded storage
 │       │   ├── storage.js    # THE localStorage gateway (never call it directly)
@@ -50,7 +50,10 @@ TaskNook/
 │       │   ├── spotify.js    # Spotify URL parsing (pure)
 │       │   ├── room.js       # freeform decoration model: catalog, zones, presets
 │       │   ├── isoCatalog.js # isometric environments, item metadata + pet vocabulary
-│       │   ├── isoRoom.js    # isometric geometry, placement, validation + catalog facade
+│       │   ├── isoRoom.js    # placement, validation + public room/catalog facade
+│       │   ├── isoFloorPlan.js # floor masks, walls, partitions and arches
+│       │   ├── isoFootprints.js # facing dimensions, overlap and editor occupancy
+│       │   ├── isoSceneOrder.js # painter depth and item/partition ordering
 │       │   ├── isoPresets.js # ready-made isometric room data
 │       │   ├── profile.js    # who you are + how your resident is drawn (pure)
 │       │   ├── chat.js       # what a bot says back, and when (pure)
@@ -74,7 +77,9 @@ TaskNook/
 Write actions apply their committed API payload locally, then refresh only the
 resources that operation can have changed. A failed follow-up read must not
 turn a successful write into a failure or invite a duplicate retry. State lives
-in `store.jsx`, while consumers subscribe through narrow hooks from
+in focused controllers composed by `store.jsx` (`useWeatherController`,
+`useMusicLibrary`, `useChatController` and the existing room/profile hooks),
+while consumers subscribe through narrow hooks from
 `storeContexts.jsx`; components are mostly presentational. Compatibility
 `useStore()` exists for tests and gradual migrations, not new production
 consumers. `refreshAll()` remains the
@@ -505,7 +510,7 @@ running `git commit` yourself.
   drop anywhere is fine — standing is a chosen spot, not a walk).
   Deliberately not the edit-drag rule: settling is fiction.
   **And around your OWN island.** The plumbing is generic: `walkableBy` in
-  IsoRoom.jsx is the ONE rule ("may this placement be walked right now?"),
+  lib/isoRoom.js is the ONE rule ("may this placement be walked right now?"),
   read by both the drag handler and the grab cursor so a cursor can never
   advertise a walk the handler refuses. `editMode` lives INSIDE that rule —
   in Decorate a drag moves things, and the first cut left personas showing a
@@ -1402,7 +1407,7 @@ running `git commit` yourself.
   **The glide is paced by `glideMs` (lib/motion.js): constant screen speed
   (`WALK_SPEED`), rounded to whole steps of `STEP_S`, capped in steps.** It
   was a fixed 2.6s whatever the distance, so speed varied ~4× under legs
-  cycling at one rate — ice-skating. `useGlide` (IsoRoom.jsx) is the one
+  cycling at one rate — ice-skating. `useGlide` (IsoPlacedItem.jsx) is the one
   clock: it computes each glide's duration at render time (same commit as
   the transform change), knows when a glide is actually IN FLIGHT
   (`moving` — it used to mean "displaced from home", which is true forever
