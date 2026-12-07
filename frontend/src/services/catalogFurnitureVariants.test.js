@@ -1,6 +1,16 @@
 import { expect, it, vi } from 'vitest';
 import { createIllustratedPalette } from '../../../prototypes/furniture/src/viewer/illustrated-style.mjs';
 import { createFurnitureVariants } from './catalogRenderer';
+import { ISO_ITEMS } from '../lib/isoCatalog';
+import { CATALOG_MODELS } from './catalogModels';
+
+it('ships a model for every isometric prop', () => {
+  // Characters and pets use their poseable SVG rigs in the live room.
+  const actors = new Set(['you', 'resident', 'cat', 'dog', 'bunny']);
+  expect(Object.keys(CATALOG_MODELS).sort()).toEqual(
+    Object.keys(ISO_ITEMS).filter(key => !actors.has(key)).sort(),
+  );
+});
 
 it('bounds resized source meshes and releases evicted geometry and materials', () => {
   const palette = createIllustratedPalette(), variant = createFurnitureVariants(palette, 2);

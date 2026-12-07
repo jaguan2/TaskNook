@@ -23,8 +23,8 @@ OUTPUT.mkdir(parents=True, exist_ok=True)
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.object.delete(use_global=False)
 
-colours = {'skin': '#edc39e', 'outfit': '#7faf8f', 'trouser': '#4a3a5b',
-           'hairColor': '#3a3142', 'shoeColor': '#2b2350', 'sole': '#ddcfb8',
+colours = {'skin': '#d9a273', 'outfit': '#e0a374', 'trouser': '#4a3a5b',
+           'hairColor': '#8a8a94', 'shoeColor': '#2b2350', 'sole': '#ddcfb8',
            'eyeColor': '#3a3142', 'mouth': '#916850'}
 paints = {key: material(key, value) for key, value in colours.items()}
 surfaces = create_surfaces(paints)

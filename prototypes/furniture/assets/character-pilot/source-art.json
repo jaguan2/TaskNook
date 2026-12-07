@@ -1,14 +1,14 @@
 {
-  "sourceFingerprint": "7d23e0ad56dcab22af915d2810259840380707a0073d159c48668d3e25b84dc4",
+  "sourceFingerprint": "987935556737c947981ab78afc7ec477770feaac3a5fe8300c4f521c54e3f029",
   "character": {
     "model": "masc",
-    "skin": "#edc39e",
-    "hair": "short",
-    "hairColor": "#3a3142",
-    "outfit": "#7faf8f",
+    "skin": "#d9a273",
+    "hair": "curtains",
+    "hairColor": "#8a8a94",
+    "outfit": "#e0a374",
     "garment": "sweater",
     "coat": "none",
-    "coatColor": "#8a5346",
+    "coatColor": "#e0a374",
     "inner": "#f2e9dd",
     "trouser": "#4a3a5b",
     "pants": "trousers",
@@ -25,9 +25,9 @@
     "eyeY": 2,
     "seatPose": "relaxed",
     "build": "average",
-    "width": 6.8,
+    "width": 6.6,
     "shoulders": -0.6,
-    "height": 29,
+    "height": 32,
     "torso": 17
   },
   "viewBox": [

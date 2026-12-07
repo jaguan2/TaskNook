@@ -99,5 +99,5 @@ test('body fullness changes the mesh without moving the skeleton or facial ident
   for (let i = 0; i < points; i++) if (mesh.getVertexPosition(i, new THREE.Vector3()).distanceTo(before[i]) > .0001) changed++;
   assert.ok(changed > 100, 'Fullness is only changing a label');
   mesh.skeleton.bones.forEach((bone, i) => assert.ok(bone.matrixWorld.equals(bones[i])));
-  assert.equal(scene.getObjectByName('ShortHair').morphTargetDictionary, undefined);
+  assert.equal(scene.getObjectByName('CurtainsHair').morphTargetDictionary, undefined);
 });

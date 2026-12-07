@@ -22,15 +22,15 @@ def export_current():
                               export_anim_single_armature=True, export_force_sampling=True,
                               export_frame_range=False, export_skins=True, export_morph=True,
                               export_extras=True, export_yup=True, export_texcoords=False)
-    colours = {'skin': '#edc39e', 'outfit': '#7faf8f', 'trouser': '#4a3a5b',
-               'hairColor': '#3a3142', 'shoeColor': '#2b2350', 'sole': '#ddcfb8',
+    colours = {'skin': '#d9a273', 'outfit': '#e0a374', 'trouser': '#4a3a5b',
+               'hairColor': '#8a8a94', 'shoeColor': '#2b2350', 'sole': '#ddcfb8',
                'eyeColor': '#3a3142', 'mouth': '#916850'}
     manifest = {'version': 1, 'status': 'workshop pilot', 'authoringTool': bpy.app.version_string,
                 'source': source.name, 'model': 'resident.glb',
                 'sourceSha256': hashlib.sha256(source.read_bytes()).hexdigest(),
                 'modelSha256': hashlib.sha256((OUTPUT / 'resident.glb').read_bytes()).hexdigest(),
                 'clips': ['Idle', 'Walk', 'Sit', 'Type', 'Sleep', 'AnklesCrossed'],
-                'appearance': colours, 'supportedLook': {'hair': 'short', 'garment': 'sweater', 'pants': 'trousers', 'shoes': 'sneakers'},
+                'appearance': colours, 'supportedLook': {'hair': 'curtains', 'garment': 'sweater', 'pants': 'trousers', 'shoes': 'sneakers'},
                 'morphTargets': ['TorsoFullness'], 'productionEnabled': False}
     (OUTPUT / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     print('Resident pilot exported:', OUTPUT)

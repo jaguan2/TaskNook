@@ -50,9 +50,10 @@ try {
   evidence.checks.push('Stale failed furniture load cannot replace the selected pose or its ready state');
 
   const captures = [];
+  const closeups = [];
   const cases = [['Idle', 'front', 'Standing · front'], ['Idle', 'side', 'Standing · profile'], ['Idle', 'back', 'Standing · rear'],
     ['Sit', 'room', 'Seated · room angle'], ['Type', 'side', 'Typing · keyboard reach'], ['Sleep', 'room', 'Sleeping · bent limbs'],
-    ['AnklesCrossed', 'front', 'Ankles crossed'], ['Sit', 'side', 'Seated · profile']];
+    ['AnklesCrossed', 'front', 'Ankles crossed'], ['Type', 'workstation', 'Typing · rear room angle']];
   for (const [pose, view, label] of cases) {
     await page.selectOption('#pose', pose);
     await page.locator(`[data-view="${view}"]`).click(); await settle();
@@ -61,6 +62,9 @@ try {
     evidence.maxDrawCalls = Math.max(evidence.maxDrawCalls, stats.drawCalls);
     evidence.maxTriangles = Math.max(evidence.maxTriangles, stats.triangles);
     evidence.views.push({ label, ...stats });
+    if ((pose === 'Idle' && view === 'front') || view === 'workstation') {
+      closeups.push({ label, bytes: await page.locator('#viewport').screenshot() });
+    }
     if (!captures.length) captures.push({ label: 'Current production SVG · standing', bytes: await page.locator('.comparison section').first().screenshot() });
     captures.push({ label, bytes: await page.locator('.comparison section').last().screenshot() });
   }
@@ -74,7 +78,7 @@ try {
     await page.locator('[data-material="outfit"]').evaluate((input, value) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); }, colour);
     assert.notEqual(await fingerprint(), baseline, 'Sweater recolour did not render');
   }
-  await page.locator('[data-material="outfit"]').evaluate(input => { input.value = '#7faf8f'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.locator('[data-material="outfit"]').evaluate(input => { input.value = '#e0a374'; input.dispatchEvent(new Event('input', { bubbles: true })); });
   const slim = await fingerprint();
   await page.locator('#fullness').focus(); await page.locator('#fullness').press('End');
   assert.notEqual(await fingerprint(), slim, 'Body fullness did not render');
@@ -100,7 +104,7 @@ try {
   evidence.checks.push('Motion advances only when playing; pause and OS reduced motion stop it');
 
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.selectOption('#pose', 'Idle'); await settle();
+  await page.selectOption('#pose', 'Type'); await page.locator('[data-view=back]').click(); await settle();
   await page.locator('#native-scale').check();
   await page.waitForTimeout(80);
   captures.push({ label: 'Current SVG and rigged pilot · room-scale preview', bytes: await page.locator('.comparison').screenshot() });
@@ -115,9 +119,21 @@ try {
 
   const gallery = await context.newPage();
   await gallery.setViewportSize({ width: 1168, height: 900 });
-  await gallery.setContent(`<html><head><style>body{margin:0;padding:32px;background:#eee8dd;color:#423746;font:14px system-ui}h1{font:32px Georgia;margin:0 0 8px}p{margin:0 0 24px;line-height:1.6}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}figure{margin:0;background:#e4dccf;border-radius:16px;overflow:hidden}figure:last-child{grid-column:1/-1}img{display:block;width:100%}figcaption{padding:12px 16px;font-weight:600}</style></head><body><h1>TaskNook · Resident modelling pilot</h1><p>Editable Blender source · Connected skinned surfaces · Virtual Cottage 2 style references<br>One outfit and six pose clips; production SVG characters remain in place.</p><div class="grid">${captures.map(({ label, bytes }) => `<figure><img src="data:image/png;base64,${bytes.toString('base64')}" alt="${label}"><figcaption>${label}</figcaption></figure>`).join('')}</div></body></html>`);
+  await gallery.setContent(`<html><head><style>body{margin:0;padding:32px;background:#eee8dd;color:#423746;font:14px system-ui}h1{font:32px Georgia;margin:0 0 8px}p{margin:0 0 24px;line-height:1.6}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}figure{margin:0;background:#e4dccf;border-radius:16px;overflow:hidden}figure:last-child{grid-column:1/-1}img{display:block;width:100%}figcaption{padding:12px 16px;font-weight:600}</style></head><body><h1>TaskNook · Mochi in 3D</h1><p>Editable Blender source · Connected skinned surfaces · Virtual Cottage 2 style references<br>One outfit and six pose clips; production SVG characters remain in place.</p><div class="grid">${captures.map(({ label, bytes }) => `<figure><img src="data:image/png;base64,${bytes.toString('base64')}" alt="${label}"><figcaption>${label}</figcaption></figure>`).join('')}</div></body></html>`);
   await gallery.locator('img').evaluateAll(images => Promise.all(images.map(image => image.decode())));
   await gallery.screenshot({ path: sheet, fullPage: true });
+
+  await gallery.setViewportSize({ width: 1056, height: 500 });
+  await gallery.setContent(`<html><head><style>
+    body{margin:0;padding:24px;background:#eee8dd;color:#423746;font:16px system-ui}
+    h1{font:32px Georgia;margin:0 0 16px}main{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+    figure{margin:0;border-radius:14px;overflow:hidden;background:#e4dccf}
+    img{display:block;width:100%}figcaption{padding:12px 16px;font-weight:600}
+    </style></head><body><h1>Mochi in 3D</h1><main>${closeups.map(({ label, bytes }) =>
+      `<figure><img src="data:image/png;base64,${bytes.toString('base64')}" alt="${label}"><figcaption>${label}</figcaption></figure>`).join('')}
+    </main></body></html>`);
+  await gallery.locator('img').evaluateAll(images => Promise.all(images.map(image => image.decode())));
+  await gallery.locator('body').screenshot({ path: `${output}/mochi-preview.png` });
 
   // Graphics failure leaves named feedback instead of a silent empty study.
   await page.evaluate(() => document.querySelector('#viewport canvas').dispatchEvent(new Event('webglcontextlost', { cancelable: true })));
