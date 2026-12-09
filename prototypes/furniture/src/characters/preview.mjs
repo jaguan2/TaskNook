@@ -46,7 +46,7 @@ function size() {
 
 function setView(value) {
   view = value;
-  const directions = { front: [0, 0, 5], side: [5, 0, 0], back: [0, 0, -5], room: [3, 2.4, 4] };
+  const directions = { front: [0, 0, 5], side: [5, 0, 0], back: [0, 0, -5], room: [3, 2.4, 4], workstation: [3.4, 2.2, -4] };
   const target = new THREE.Vector3(0, .59, 0);
   camera.position.copy(target).add(new THREE.Vector3(...directions[value]));
   camera.zoom = 1; camera.lookAt(target); camera.updateProjectionMatrix();
@@ -56,7 +56,7 @@ function setView(value) {
 }
 
 function updateSource() {
-  const facing = view === 'back' ? 'back' : view === 'side' ? 'side' : 'front';
+  const facing = view === 'back' || view === 'workstation' ? 'back' : view === 'side' ? 'side' : 'front';
   const pose = poseControl.value;
   source.src = `/assets/character-pilot/svg-${pose.toLowerCase()}-${facing}.svg`;
 }

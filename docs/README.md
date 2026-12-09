@@ -3,7 +3,7 @@
 Use these guides for the current codebase. [Repository guidance](../.agents/README.md)
 is the canonical contributor and assistant guide; the root `AGENTS.md` and
 `CLAUDE.md` files are tool-discovery entry points. [The project README](../README.md)
-covers setup, desktop builds and user-facing features.
+introduces TaskNook, its tech stack, and how to run it.
 
 ## Engineering workflow
 

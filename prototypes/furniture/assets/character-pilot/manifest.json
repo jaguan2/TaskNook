@@ -4,8 +4,8 @@
   "authoringTool": "4.5.16 LTS",
   "source": "resident.blend",
   "model": "resident.glb",
-  "sourceSha256": "0eb426c3c4e9181b4b56455ebda6ddf45c6502dc66f38837d505d7b075a7a44a",
-  "modelSha256": "145822b4cc804742335165a8f9849bef7c8d70457b91b9036e1911dbca409730",
+  "sourceSha256": "cbe66e1d24012427eff437684fada5f4588adaee7ae43a041822fe49b1c1666a",
+  "modelSha256": "f0d861d6dfb2a073d3c2107ddf2ef204945cf4e131a8b490a6f56d96a9573890",
   "clips": [
     "Idle",
     "Walk",
@@ -15,17 +15,17 @@
     "AnklesCrossed"
   ],
   "appearance": {
-    "skin": "#edc39e",
-    "outfit": "#7faf8f",
+    "skin": "#d9a273",
+    "outfit": "#e0a374",
     "trouser": "#4a3a5b",
-    "hairColor": "#3a3142",
+    "hairColor": "#8a8a94",
     "shoeColor": "#2b2350",
     "sole": "#ddcfb8",
     "eyeColor": "#3a3142",
     "mouth": "#916850"
   },
   "supportedLook": {
-    "hair": "short",
+    "hair": "curtains",
     "garment": "sweater",
     "pants": "trousers",
     "shoes": "sneakers"

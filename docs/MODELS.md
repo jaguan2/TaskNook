@@ -1,5 +1,13 @@
 > Current rendering scope: the isometric game uses 182 authored GLB props; the character/pet rigs, separate classic 2D cottage and graphics-failure fallback remain SVG. The [classic remodel](CLASSIC_ROOM_REMODEL.md) documents its 37-item catalog and seven presets. Grid, seating, surface and palette contracts below still apply. SVG furniture construction examples describe the retained fallback. Start with [room integration](ROOM_MODEL_INTEGRATION.md), [code ownership](CODEBASE_GUIDE.md) and [current catalog sheets](model-review/catalog-3d/README.md). Supplied inspiration is indexed in [artwork references](ART_REVIEW.md).
 
+The catalog audit on November 26, 2026 matched all 187 isometric catalog IDs
+to verified workshop exports. The live renderer loads 182 GLB props. The
+other five IDs are characters and pets, which use their poseable SVG rigs.
+Wardrobe choices use the authored character artwork in
+`frontend/src/components/character/`, with saved choices defined in
+`frontend/src/lib/profile.js`. SQLite stores room placements and character
+choices. Catalog definitions and render assets ship with the app.
+
 # TaskNook model spec
 
 Isometric game furniture and props now render from standalone GLBs; see

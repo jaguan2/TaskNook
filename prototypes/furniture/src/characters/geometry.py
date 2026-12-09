@@ -9,16 +9,21 @@ from blender_geometry import finish, joined, oval, tube
 
 
 def hair(paint):
-    """One thick wig with unequal fringe lobes and a lower rear hairline."""
-    vertices, faces, sides, rows = [], [], 48, 15
+    """Parted fringe and sculpted locks that carry through to the nape."""
+    vertices, faces, sides, rows = [], [], 72, 19
     for layer in range(2):
         for row in range(rows):
             for col in range(sides):
                 phi = col * 2 * math.pi / sides
                 front = max(0, -math.sin(phi))
-                edge = 1.96 - .78 * front + front ** 4 * (.10 * math.sin(phi * 3 + .8) + .06 * math.sin(phi * 5))
+                rear = max(0, math.sin(phi))
+                edge = 2.04 - .68 * front + .13 * math.sin(phi * 7 + .8) + .08 * rear
                 theta = .025 + (edge - .025) * row / (rows - 1)
-                shell = 1 if layer == 0 else .94
+                # Curved grooves grow toward the ends and fade at the crown.
+                sweep = phi * 9 + 2 * theta + .6 * math.sin(phi * 2 - theta)
+                groove = (.5 + .5 * math.cos(sweep)) ** 4
+                lock_profile = .032 * math.sin(sweep) - .043 * groove
+                shell = (1 if layer == 0 else .89) + lock_profile * math.sin(theta) ** 1.5
                 vertices.append((.245 * shell * math.sin(theta) * math.cos(phi),
                                  .212 * shell * math.sin(theta) * math.sin(phi) + .008,
                                  1.575 + .25 * shell * math.cos(theta)))
@@ -32,20 +37,23 @@ def hair(paint):
     for col in range(sides):
         a, b = (rows - 1) * sides + col, (rows - 1) * sides + (col + 1) % sides
         faces.append((a, a + rows * sides, b + rows * sides, b))
-    mesh = bpy.data.meshes.new('Short hair sculpt')
+    mesh = bpy.data.meshes.new('Curtains hair sculpt')
     mesh.from_pydata(vertices, [], faces)
     mesh.update()
-    obj = bpy.data.objects.new('ShortHair', mesh)
+    obj = bpy.data.objects.new('CurtainsHair', mesh)
     bpy.context.collection.objects.link(obj)
     finish(obj, obj.name, paint)
-    fringe = oval('Swept fringe volume', (-.055, -.163, 1.695), (.150, .060, .068), paint)
-    fringe.rotation_euler.y = -.27
-    return joined('ShortHair', [obj, fringe], paint, .007)
+    left = oval('Left fringe lock', (-.113, -.156, 1.703), (.118, .058, .046), paint)
+    left.rotation_euler.y = -.52
+    right = oval('Right fringe lock', (.133, -.148, 1.680), (.096, .058, .055), paint)
+    right.rotation_euler.y = .59
+    return joined('CurtainsHair', [obj, left, right], paint, .006)
 
 
 def torso(paint):
     """One tailored shoulder/waist profile, without stacked spherical lobes."""
-    rings = [(.755, .177, .105), (.79, .190, .116), (.90, .181, .112),
+    rings = [(.743, .177, .107), (.757, .186, .114), (.787, .187, .117),
+             (.801, .182, .113), (.90, .181, .112),
              (1.04, .190, .119), (1.15, .208, .126), (1.22, .195, .112),
              (1.265, .154, .087), (1.29, .078, .066)]
     vertices, faces, sides = [], [], 32
@@ -75,7 +83,10 @@ def create_surfaces(paints):
     result = []
     for sign, side in ((-1, 'L'), (1, 'R')):
         shoulder, elbow, wrist = (Vector(v) for v in ((sign * .185, 0, 1.22), (sign * .34, 0, 1.06), (sign * .425, -.015, .865)))
-        sweater.extend([tube('Sleeve volume', [shoulder, shoulder.lerp(elbow, .5), elbow, elbow.lerp(wrist, .55), wrist], [.072, .069, .063, .059, .051], knit),
+        sweater.extend([tube('Sleeve volume', [shoulder, shoulder.lerp(elbow, .5), elbow,
+                                             elbow.lerp(wrist, .55), elbow.lerp(wrist, .82),
+                                             elbow.lerp(wrist, .88), wrist],
+                             [.072, .069, .063, .059, .051, .054, .052], knit),
                         oval('Shoulder volume', shoulder, (.078, .074, .072), knit)])
         hand_end = wrist + Vector((sign * .022, -.012, -.07))
         palm = oval('Palm volume', hand_end, (.042, .032, .053), skin)

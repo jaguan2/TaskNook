@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   GLIDE_EASE,
@@ -12,7 +12,7 @@ import {
   glideMs,
   reducesMotion,
   systemPrefersReduced,
-} from "./motion";
+} from './motion';
 
 const stylesheetSource = () =>
   ["index.css", "styles/weather.css", "styles/focus-widget.css"]
@@ -28,8 +28,9 @@ const stylesheetSource = () =>
  */
 const spriteSources = () =>
   [
-    "src/components/IsoItems.jsx",
-    "src/components/IsoPetItems.jsx",
+    ...readdirSync(resolve(process.cwd(), 'src/components'))
+      .filter(name => /^Iso.*Items\.jsx$/.test(name))
+      .map(name => `src/components/${name}`),
     "src/components/character/index.jsx",
     "src/components/character/body.jsx",
     "src/components/character/hair.jsx",
@@ -224,7 +225,7 @@ describe("the pre-paint script agrees with the app", () => {
 // reduced-motion CSS rule when it answers a selector (the pill hover lift,
 // pinned in the reduced-motion describe above).
 describe("transitions are gated in JS, because CSS can't reach them", () => {
-  const isoRoom = readFileSync(resolve(process.cwd(), "src/components/IsoRoom.jsx"), "utf8");
+  const isoRoom = readFileSync(resolve(process.cwd(), "src/components/IsoPlacedItem.jsx"), "utf8");
   const petRoaming = readFileSync(resolve(process.cwd(), "src/hooks/usePetRoaming.js"), "utf8");
   const overlay = readFileSync(resolve(process.cwd(), "src/components/WeatherOverlay.jsx"), "utf8");
 
@@ -409,7 +410,8 @@ describe("the walk shares one clock", () => {
 // stylesheet spends it as a delay — and either half alone silently does nothing.
 describe("ambient loops are desynchronised per item", () => {
   const css = stylesheetSource();
-  const isoRoom = readFileSync(resolve(process.cwd(), "src/components/IsoRoom.jsx"), "utf8");
+  const isoRoom = ['IsoPlacedItem.jsx', 'IsoScene.jsx']
+    .map(name => readFileSync(resolve(process.cwd(), 'src/components', name), 'utf8')).join('\n');
   const items = spriteSources();
   const roomItems = readFileSync(resolve(process.cwd(), "src/components/RoomItems.jsx"), "utf8");
 

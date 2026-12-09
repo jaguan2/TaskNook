@@ -6,11 +6,18 @@ Start with the state owner for the behavior you want to change. `App.jsx` compos
 | --- | --- | --- |
 | App composition | `frontend/src/App.jsx` | Home/visit boundaries, panels and scene props |
 | Room entry | `frontend/src/components/CommonRoomEntry.jsx`, `RoomLoadingScreen.jsx` | Common-place image preparation, scoped progress and cancellation; shared scene-chunk loading feedback |
-| Shared state | `frontend/src/store.jsx` | User actions and state ownership; existing storage gateway handles durable saves |
+| Shared state | `frontend/src/store.jsx` | Account/task/home orchestration and domain-context composition; storage stays behind the existing gateway |
+| Weather and scenes | `frontend/src/hooks/useWeatherController.js` | Forecast/search ordering, manual scenes, saved ambience and exclusive weather/daylight schedules |
+| Music library | `frontend/src/hooks/useMusicLibrary.js` | Station CRUD/order, transport selection and startup preference |
+| Chat state | `frontend/src/hooks/useChatController.js` | Chat reads/writes, reply scheduling, check-ins and current-thread notifications |
 | Neighbour profiles | `frontend/src/lib/npcProfiles.js`, `components/FriendProfile.jsx` | Stable fictional facts and a shared Friends/common-room modal profile; existing daily/weekly simulation supplies study totals |
 | Room data | `frontend/src/lib/isoRoom.js`, `isoCatalog.js`, `isoPresets.js`, `isoSeasonalPresets.js` | Catalog contracts, validated placements and grouped personal presets |
+| Room geometry | `frontend/src/lib/isoFloorPlan.js`, `isoFootprints.js`, `isoSceneOrder.js` | Floor/wall masks, physical footprints and painter ordering; `isoRoom.js` preserves the public facade |
+| Isometric scene | `frontend/src/components/IsoRoom.jsx`, `IsoScene.jsx`, `IsoPlacedItem.jsx` | Camera/input boundary, memoized scene composition, and placed sprites/name tags with a shared glide clock |
+| Sprite registry | `frontend/src/components/IsoItems.jsx` | Catalog-to-component mapping; drawings live in focused lighting, storage, architecture, furniture and decoration families |
+| Profile editor | `frontend/src/components/ProfilePanel.jsx`, `ProfileCharacterStage.jsx`, `CharacterEditorControls.jsx` | Profile composition, memoized preview camera, and reusable editor controls/thumbnails |
 | Visit arrivals | `frontend/src/lib/visiting.js` | Stored owner positions, available seats and café counter anchors |
-| Room interactions | `frontend/src/components/IsoRoom.jsx` | Scene ordering, item selection, carrying and camera input |
+| Room interactions | `frontend/src/components/IsoRoom.jsx` | Item selection, carrying and camera input |
 | Room zoom | `frontend/src/hooks/useIsoCamera.js`, `useRoomZoom.js`, `frontend/src/lib/roomZoom.js` | Shared keyboard commands, bounded camera geometry, home persistence and visit-local views; [shortcuts and coverage](ROOM_ZOOM_SHORTCUTS.md) |
 | Isometric wall volume | `frontend/src/lib/wallSection.js`, `components/WallSection.jsx`, `ExteriorWall.jsx` | Outward wall sections, joined corners and exposed ends shared with previews and indoor common places; [construction and verification](ISOMETRIC_WALL_DEPTH.md) |
 | Classic 2D room | `frontend/src/components/Cottage.jsx`, `CottageArchitecture.jsx`, `CottageFurniture.jsx`, `CottageDecor.jsx`, `RoomItems.jsx`, `frontend/src/lib/room.js` | Separate illustrated scene, stable sprite registry and seven presets; [ownership and remodel coverage](CLASSIC_ROOM_REMODEL.md) |
@@ -31,6 +38,15 @@ Start with the state owner for the behavior you want to change. `App.jsx` compos
 | Desktop delivery | `scripts/desktop_package.py` | Matching executable/manifest, source identity and frozen checks |
 
 The separate timer provider owns its ticking state; avoid subscribing the whole scene to its one-second tick. Preserve task-first refresh ordering, the private desktop bridge and the storage gateway when making related changes.
+
+Domain controllers own their state and stable command surfaces; extracting a
+controller must not introduce another persistence path. Weather coordinate
+initialization reads the device cache once. Chat list refresh depends on account
+identity, so a display/access update cannot invalidate a loaded transcript list.
+The character preview is memoized independently of the surrounding text drafts.
+Placement search returns an exact legal half-grid target immediately and skips
+collision checks for candidates that cannot improve the nearest result; equal
+distances retain the original x/y traversal order.
 
 ## Following a neighbour profile
 
