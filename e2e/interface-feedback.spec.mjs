@@ -71,6 +71,35 @@ test('expanded timer settings fit short and narrow windows without clipping pres
   }
 });
 
+test('a Pomodoro break starts even while focus history is still saving', async ({ page, request }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('tasknook.focusMinutes', '1');
+    localStorage.setItem('tasknook.pomodoro', JSON.stringify({ enabled: true, rounds: 2, breakMinutes: 5 }));
+  });
+  await boot(page, request, 'reduced');
+  await page.clock.install();
+  let release, started = false;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/sessions', async route => {
+    if (route.request().method() === 'POST') { started = true; await gate; }
+    await route.continue();
+  });
+  try {
+    await page.getByRole('button', { name: 'Start focusing', exact: true }).click();
+    await page.clock.fastForward(60_000);
+    await expect.poll(() => started).toBe(true);
+    await expect(page.getByRole('heading', { name: /Break time/ })).toBeVisible();
+    const clock = page.locator('.focus-card-surface p.tabular-nums');
+    await expect(clock).toHaveText(/^(0?5:00|0?4:5[0-9])$/);
+    const startedAt = await clock.textContent();
+    await page.clock.runFor(2000);
+    await expect(clock).not.toHaveText(startedAt);
+    const saved = page.waitForResponse(response => response.url().endsWith('/api/sessions') && response.request().method() === 'POST');
+    release();
+    expect((await saved).ok()).toBe(true);
+  } finally { release(); }
+});
+
 test('dock expands the same control and its navigation remains reachable in compact windows', async ({ page, request }, info) => {
   await boot(page, request, 'reduced');
   const toggle = page.getByRole('button', { name: 'Collapse menu' });
@@ -112,23 +141,53 @@ test('keyboard-opened panels stage their title focus, restore the opener, and ne
   await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeFocused();
 });
 
-test('task feedback follows a successful add and selection, while failed adds retain the draft', async ({ page, request }) => {
+test('quick-add failure preserves a newer draft and successful retry gets feedback', async ({ page, request }) => {
   await boot(page, request);
   const hud = page.locator('.hud-tasks');
   const input = hud.getByPlaceholder('＋ New Task', { exact: true });
   const form = input.locator('..');
-  await page.route('**/api/tasks', route => route.request().method() === 'POST'
-    ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Disk unavailable"}' }) : route.continue());
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/tasks', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await gate;
+    return route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"Disk unavailable"}' });
+  });
   await input.fill('Read one chapter'); await input.press('Enter');
-  await expect(input).toHaveValue('Read one chapter');
+  try { await input.fill('Write notes'); }
+  finally { release(); }
+  const retry = hud.getByRole('button', { name: 'Retry adding Read one chapter' });
+  await expect(retry).toBeVisible();
+  await expect(input).toHaveValue('Write notes');
   expect(await form.evaluate(node => node.getAnimations().length)).toBe(0);
   await page.unroute('**/api/tasks');
-  await input.press('Enter');
+  await retry.click();
   await expect.poll(() => form.evaluate(node => node.getAnimations().some(a => a.effect.getKeyframes().some(k => k.scale)))).toBe(true);
   const task = hud.getByRole('button', { name: 'Read one chapter', exact: true });
   await expect(task).toBeVisible();
+  await expect(input).toHaveValue('Write notes');
   await task.click();
   await expect.poll(() => task.locator('..').evaluate(node => node.getAnimations().some(a => a.effect.getKeyframes().some(k => k.scale)))).toBe(true);
+});
+
+test('Escape closes the confirmation and keeps the task panel open', async ({ page, request }) => {
+  await boot(page, request, 'reduced');
+  const input = page.locator('.hud-tasks').getByPlaceholder('＋ New Task', { exact: true });
+  await input.fill('Task to keep'); await input.press('Enter');
+  await expect(page.locator('.hud-tasks').getByRole('button', { name: 'Task to keep', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click();
+  const drawer = page.locator('.app-drawer');
+  const trigger = drawer.getByRole('button', { name: 'Delete task', exact: true });
+  await trigger.click();
+  const dialog = drawer.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dialog.getByRole('button', { name: 'Delete', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect(trigger).toBeFocused();
+  await expect(drawer.getByText('Task to keep', { exact: true })).toBeVisible();
 });
 
 test('reduced motion removes blur, pulses, and staging; group creation retains its trigger', async ({ page, request }, info) => {

@@ -70,12 +70,18 @@ export default function SavedRoomDesigns() {
   const [name, setName] = useState('');
   const [saving, setSaving] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
+  const blocked = designsBusy || designsLoading || !!designsError || saving;
+  const canSave = !blocked && !pendingIsoItemId && roomDesigns.length < designLimit && !!name.trim();
   const save = async event => {
-    event.preventDefault(); setSaving(true);
-    try { if (await saveRoomDesign(name)) setName(''); }
+    event.preventDefault();
+    if (!canSave) return;
+    const submittedName = name;
+    setSaving(true);
+    try {
+      if (await saveRoomDesign(submittedName)) setName(current => current === submittedName ? '' : current);
+    }
     finally { setSaving(false); }
   };
-  const blocked = designsBusy || designsLoading || !!designsError || saving;
   return <section className="space-y-4" aria-label={t('room.designs.title')}>
     <div>
       <h3 className="text-sm font-semibold text-cream">{t('room.designs.title')} <span className="text-xs text-petal/60">{roomDesigns.length}/{designLimit}</span></h3>
@@ -87,7 +93,7 @@ export default function SavedRoomDesigns() {
         <input value={name} onChange={e => setName(e.target.value)} maxLength={designNameLimit}
           className="mt-1 w-full rounded-xl border border-white/10 bg-night/60 px-3 py-2 text-sm text-cream" />
       </label>
-      <button disabled={blocked || !!pendingIsoItemId || roomDesigns.length >= designLimit || !name.trim()}
+      <button disabled={!canSave}
         className="pill w-full bg-glow px-3 py-2 text-xs font-semibold text-plum disabled:opacity-40">{t(saving ? 'room.designs.saving' : 'room.designs.save')}</button>
       {pendingIsoItemId && <p className="text-xs text-petal">{t('room.designs.placeFirst')}</p>}
       {roomDesigns.length >= designLimit && <p className="text-xs text-petal">{t('room.designs.full')}</p>}

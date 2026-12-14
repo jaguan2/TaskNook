@@ -326,6 +326,8 @@ export default function HudTasks({ onOpenTasks }) {
   } = useTaskStore();
   const { showToast } = useSystemStore();
   const [draft, setDraft] = useState("");
+  const [failedAdds, setFailedAdds] = useState([]);
+  const quickAddId = useRef(0);
   const [addVersion, setAddVersion] = useState(0);
   const addRef = useSelectionFeedback(addVersion);
   const groupId = useId();
@@ -359,20 +361,26 @@ export default function HudTasks({ onOpenTasks }) {
     ...taskGroups.map((g) => ({ key: g, tasks: active.filter((t) => t.group === g) })),
   ];
 
-  const submit = async (e) => {
+  const saveQuickTask = async (submission) => {
+    try {
+      await addTask(submission.task);
+      setAddVersion(value => value + 1);
+    } catch (err) {
+      console.error("Quick-add failed:", err);
+      // Keep the submitted task separate from anything typed while it saved.
+      setFailedAdds(items => [...items, submission]);
+      showToast(ui("hud.addError"));
+    }
+  };
+  const submit = (e) => {
     e.preventDefault();
     const name = draft.trim();
     if (!name) return;
     setDraft("");
-    try {
-      await addTask({ name, duration: 25, priority: "medium", group: draftGroup || null });
-      setAddVersion(value => value + 1);
-    } catch (err) {
-      console.error("Quick-add failed:", err);
-      setDraft(name); // give the typed text back instead of eating it
-      showToast(ui("hud.addError"));
-    }
+    void saveQuickTask({ id: ++quickAddId.current,
+      task: { name, duration: 25, priority: "medium", group: draftGroup || null } });
   };
+  const removeFailedAdd = task => setFailedAdds(items => items.filter(item => item !== task));
 
   const submitGroup = (e) => {
     e.preventDefault();
@@ -580,6 +588,16 @@ export default function HudTasks({ onOpenTasks }) {
         ))}
       </div>
 
+      {failedAdds.map(submission => {
+        const { id, task } = submission;
+        return <div key={id} className="flex items-center gap-2 px-2 py-1 text-xs text-petal">
+          <span className="min-w-0 flex-1 truncate" title={task.name}>{task.name}</span>
+          <button type="button" className="underline" aria-label={ui("hud.retryTask", { name: task.name })}
+            onClick={() => { removeFailedAdd(submission); void saveQuickTask(submission); }}>{ui("hud.retry")}</button>
+          <button type="button" className="underline" aria-label={ui("hud.dismissTask", { name: task.name })}
+            onClick={() => removeFailedAdd(submission)}>{ui("hud.dismiss")}</button>
+        </div>;
+      })}
       <form ref={addRef} onSubmit={submit} className="mt-1 flex items-center gap-1 border-t border-white/10 px-1 pt-1.5">
         <input
           value={draft}

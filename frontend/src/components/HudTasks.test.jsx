@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import HudTasks from "./HudTasks";
 import { toISO } from "../lib/dates";
 
@@ -109,6 +109,30 @@ describe("task groups", () => {
 });
 
 describe("scene to-do list", () => {
+  it("keeps a newer quick-add draft and can retry the failed task with its original group", async () => {
+    let reject;
+    mockStore.taskGroups = ["Work"];
+    mockStore.addTask.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }))
+      .mockResolvedValueOnce({ id: 11 });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      render(<HudTasks onOpenTasks={() => {}} />);
+      const input = screen.getByRole("textbox");
+      const group = screen.getByRole("combobox");
+      fireEvent.change(group, { target: { value: "Work" } });
+      fireEvent.change(input, { target: { value: "First task" } });
+      fireEvent.submit(input.form);
+      fireEvent.change(input, { target: { value: "Second task" } });
+      fireEvent.change(group, { target: { value: "" } });
+      await act(async () => reject(new Error("offline")));
+      expect(input.value).toBe("Second task");
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry adding First task" })));
+      expect(mockStore.addTask).toHaveBeenNthCalledWith(2, { name: "First task", duration: 25, priority: "medium", group: "Work" });
+      expect(input.value).toBe("Second task");
+      expect(group.value).toBe("");
+      expect(screen.queryByRole("button", { name: "Retry adding First task" })).toBeNull();
+    } finally { log.mockRestore(); }
+  });
   it("keeps archived tasks out of the scene list and its count", () => {
     mockStore.orderedTasks = [{ ...task, name: "Filed away", completed: true, archived: true, scheduledDate: null }];
     render(<HudTasks onOpenTasks={() => {}} />);
@@ -131,5 +155,28 @@ describe("scene to-do list", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
     fireEvent.click(screen.getByText("Delete"));
     expect(mockStore.removeTask).toHaveBeenCalledWith(7);
+  });
+
+  it("keeps confirmation focus inside the dialog and returns it on Escape", () => {
+    mockStore.orderedTasks = [{ ...task, scheduledDate: null }];
+    render(<HudTasks onOpenTasks={() => {}} />);
+    const trigger = screen.getByLabelText("Delete task");
+    trigger.focus();
+    fireEvent.click(trigger);
+    const cancel = screen.getByRole("button", { name: "Cancel", exact: true });
+    const confirm = screen.getByRole("button", { name: "Delete", exact: true });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(confirm);
+    fireEvent.keyDown(confirm, { key: "Tab" });
+    expect(document.activeElement).toBe(cancel);
+    const appEscape = vi.fn();
+    window.addEventListener("keydown", appEscape);
+    try { fireEvent.keyDown(cancel, { key: "Escape" }); }
+    finally { window.removeEventListener("keydown", appEscape); }
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(appEscape).not.toHaveBeenCalled();
+    expect(mockStore.removeTask).not.toHaveBeenCalled();
   });
 });

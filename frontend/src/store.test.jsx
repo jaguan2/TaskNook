@@ -249,6 +249,45 @@ describe("durable task writes", () => {
     expect(store.toast.message).toBe("Task removed, but couldn't refresh the list 🌧️");
   });
 
+  it("restores focus eligibility after a failed completion and clears it after a successful completion", async () => {
+    await boot();
+    act(() => store.setActiveTaskId(original.id));
+    const completion = deferred();
+    api.updateTask.mockReturnValueOnce(completion.promise);
+    let toggle;
+    act(() => { toggle = store.toggleTask(original); });
+    expect(store.activeTask).toBeNull();
+
+    await act(async () => { completion.reject(new Error("offline")); await toggle; });
+    expect(store.activeTask).toEqual(original);
+
+    api.updateTask.mockResolvedValueOnce(saved);
+    api.listTasks.mockResolvedValueOnce([saved]);
+    await act(async () => store.toggleTask(original));
+    expect(store.activeTaskId).toBeNull();
+    expect(store.activeTask).toBeNull();
+
+    api.updateTask.mockResolvedValueOnce(original);
+    api.listTasks.mockResolvedValueOnce([original]);
+    await act(async () => store.toggleTask(saved));
+    expect(store.activeTask).toBeNull();
+  });
+
+  it("keeps the next focus selection when an earlier task completion finishes", async () => {
+    const next = { ...original, id: 2, name: "Review the notes" };
+    api.listTasks.mockResolvedValue([original, next]);
+    await boot([original, next]);
+    act(() => store.setActiveTaskId(original.id));
+    const completion = deferred();
+    api.updateTask.mockReturnValueOnce(completion.promise);
+    let toggle;
+    act(() => { toggle = store.toggleTask(original); });
+    act(() => store.setActiveTaskId(next.id));
+    api.listTasks.mockResolvedValueOnce([saved, next]);
+    await act(async () => { completion.resolve(saved); await toggle; });
+    expect(store.activeTask).toEqual(next);
+  });
+
   it("keeps a committed task-group removal when its follow-up refresh fails", async () => {
     const grouped = { ...original, group: "Work" };
     api.listTasks.mockResolvedValueOnce([grouped]);
@@ -411,6 +450,18 @@ describe("authoritative write results", () => {
     await act(async () => expect(store.archiveTask(completed.id)).resolves.toBe(true));
     expect(store.tasks[0]).toEqual(archived);
     expect(store.toast.message).toContain("Task archived, but couldn't refresh");
+  });
+
+  it("keeps an archived task out of the focus target", async () => {
+    const archived = { ...saved, archived: true, archivedAt: "2026-10-11T13:00:00+00:00" };
+    await boot();
+    act(() => store.setActiveTaskId(original.id));
+    api.archiveTask.mockResolvedValueOnce(archived);
+    api.listTasks.mockResolvedValueOnce([archived]);
+    await act(async () => store.archiveTask(original.id));
+    expect(store.activeTaskId).toBeNull();
+    act(() => store.setActiveTaskId(original.id)); // A stale external selection cannot attach the task.
+    expect(store.activeTask).toBeNull();
   });
 
   it("updates events and friends from writes without letting an older full refresh erase them", async () => {

@@ -38,6 +38,8 @@ function Probe() {
     setTimerMode,
     startTimer,
     pauseTimer,
+    resetTimer,
+    phase,
     finishStopwatch,
     remaining,
     pomodoro,
@@ -48,12 +50,14 @@ function Probe() {
       <output aria-label="focus minutes">{focusMinutes}</output>
       <output aria-label="chime volume">{chimeVolume}</output>
       <output aria-label="remaining">{remaining}</output>
+      <output aria-label="phase">{phase}</output>
       <output aria-label="pomodoro">{JSON.stringify(pomodoro)}</output>
       <button onClick={() => setFocus(52)}>custom focus</button>
       <button onClick={() => setChimeVolume(0)}>mute chime</button>
       <button onClick={() => setTimerMode("stopwatch")}>stopwatch mode</button>
       <button onClick={startTimer}>start</button>
       <button onClick={pauseTimer}>pause</button>
+      <button onClick={resetTimer}>reset</button>
       <button onClick={finishStopwatch}>finish stopwatch</button>
       <button onClick={() => setPomodoro({ enabled: true })}>enable pomodoro</button>
     </div>
@@ -74,6 +78,25 @@ afterEach(() => {
 });
 
 describe("persisted timer preferences", () => {
+  it("starts the break before persistence settles and leaves a newer timer alone", async () => {
+    vi.useFakeTimers();
+    let save;
+    vi.mocked(api.logSession).mockImplementationOnce(() => new Promise(resolve => { save = resolve; }));
+    render(<TimerProvider><Probe /></TimerProvider>);
+    fireEvent.click(screen.getByText("enable pomodoro"));
+    fireEvent.click(screen.getByText("start"));
+    await act(async () => vi.advanceTimersByTimeAsync(30 * 60_000));
+    expect(screen.getByLabelText("phase").textContent).toBe("break");
+    const breakStart = Number(screen.getByLabelText("remaining").textContent);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(Number(screen.getByLabelText("remaining").textContent)).toBe(breakStart - 2);
+    fireEvent.click(screen.getByText("reset"));
+    fireEvent.click(screen.getByText("start"));
+    await act(async () => save({}));
+    expect(screen.getByLabelText("phase").textContent).toBe("focus");
+    expect(screen.getByLabelText("remaining").textContent).toBe("1800");
+    expect(api.logSession).toHaveBeenCalledOnce();
+  });
   it.each(["timer", "stopwatch"])("credits saved %s minutes even if the following refresh fails", async (mode) => {
     vi.useFakeTimers();
     mockStore.refreshFocus.mockRejectedValueOnce(new Error("read failed"));

@@ -76,6 +76,8 @@ export default function TaskPanel() {
   const [dueDate, setDueDate] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const savingTask = useRef(false);
+  const draftVersion = useRef(0);
   const [addVersion, setAddVersion] = useState(0);
   const addRef = useSelectionFeedback(addVersion);
   const dragIndex = useRef(null);
@@ -96,9 +98,10 @@ export default function TaskPanel() {
 
   const submit = async (e) => {
     e.preventDefault();
-    // busy guard: a double Enter would otherwise create the task twice
-    // (HudTasks clears its draft pre-await; Friends uses the same flag).
-    if (busy || !name.trim()) return;
+    // Guard immediately, including two submits before React updates the button.
+    if (savingTask.current || !name.trim()) return;
+    const submittedVersion = draftVersion.current;
+    savingTask.current = true;
     setError("");
     setBusy(true);
     try {
@@ -109,14 +112,18 @@ export default function TaskPanel() {
         priority,
         dueDate: dueDate || null,
       });
-      setName("");
-      setDuration(25);
-      setPriority("medium");
-      setDueDate("");
+      // The form stays editable during a save. Clear only the submitted draft.
+      if (draftVersion.current === submittedVersion) {
+        setName("");
+        setDuration(25);
+        setPriority("medium");
+        setDueDate("");
+      }
       setAddVersion(value => value + 1);
     } catch (err) {
       setError(err.message);
     } finally {
+      savingTask.current = false;
       setBusy(false);
     }
   };
@@ -155,7 +162,7 @@ export default function TaskPanel() {
     <>
     <div className="space-y-5">
       {/* Add task */}
-      <form onSubmit={submit} className="space-y-2">
+      <form onSubmit={submit} onChangeCapture={() => { draftVersion.current += 1; }} className="space-y-2">
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}

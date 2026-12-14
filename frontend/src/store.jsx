@@ -182,8 +182,8 @@ export function StoreProvider({ children }) {
   // Which task the focus timer is pointed at. The TIMER ITSELF lives in
   // timer.jsx, its own provider — its 1Hz tick used to rebuild this context
   // every second and re-render every consumer in the app, whether or not it
-  // showed a clock. Which task is active is task-domain state though, and
-  // removeTask has to be able to clear it, so it stays here.
+  // showed a clock. Which task is active is task-domain state, so writes can
+  // clear the selection when that task is no longer available for focus.
   const [activeTaskId, setActiveTaskId] = useState(null);
 
   // ---- Daily goal ----
@@ -256,7 +256,6 @@ export function StoreProvider({ children }) {
       setIsoRoom(saved.iso);
       setCottageViewState(saved.cottageView);
       setIsoPreviewState(saved.isoPreview);
-      writeStored("tasknook.isoPreview", saved.isoPreview ? "1" : "0");
     },
     write: async saved => {
       await roomWriteRef.current(saved);
@@ -265,6 +264,7 @@ export function StoreProvider({ children }) {
       writeJSON('tasknook.room', saved.placements);
       writeJSON('tasknook.isoRoom', saved.iso);
       writeStored('tasknook.cottageView', saved.cottageView);
+      writeStored('tasknook.isoPreview', saved.isoPreview ? '1' : '0');
       removeStored(ROOM_DIRTY_KEY);
     },
     validate: (before, after) => itemPlacement.isPending() ? 'Place or cancel the current item first.' : roomDraftError(before.iso, after.iso),
@@ -292,15 +292,16 @@ export function StoreProvider({ children }) {
     ? [...new Set([...isoPlacementConflicts(roomEditOriginal.iso.placements, isoRoom.placements).flatMap(pair => pair.map(p => p.id)), ...(isoPlacementError && pendingIsoItemId ? [pendingIsoItemId] : [])])]
     : [], [roomEditOriginal, isoRoom.placements, isoPlacementError, pendingIsoItemId]);
   useEffect(() => {
-    if (!roomEditMode) writeStored('tasknook.cottageView', cottageView);
-  }, [cottageView, roomEditMode]);
+    if (roomEditMode) return;
+    writeStored('tasknook.cottageView', cottageView);
+    writeStored('tasknook.isoPreview', isoPreview ? '1' : '0');
+  }, [cottageView, isoPreview, roomEditMode]);
 
   // The interactive isometric home is the default; the flat cottage is an
   // alternative. Keep the legacy isoPreview key for preference compatibility.
   const setIsoPreview = useCallback((on) => {
     if (!canEditIsoRoom()) return;
     setIsoPreviewState(!!on);
-    writeStored("tasknook.isoPreview", on ? "1" : "0");
   }, [canEditIsoRoom]);
 
   const { designs: roomDesigns, designsLoading, designsError, designsBusy, designLimit, designNameLimit,
@@ -961,6 +962,7 @@ export function StoreProvider({ children }) {
   }, [user]);
 
   // ---------- Task actions ----------
+  const clearSelectedTask = id => setActiveTaskId(selected => selected === id ? null : selected);
   const addTask = async (payload) => {
     const saved = await api.createTask(payload);
     // Invalidate reads that began before this creation. The POST's row is
@@ -997,7 +999,10 @@ export function StoreProvider({ children }) {
     try {
       const saved = await api.updateTask(task.id, { completed });
       recordChallengeEvent("task-updated");
-      if (saved.completed) recordChallengeEvent("task-completed");
+      if (saved.completed) {
+        clearSelectedTask(task.id);
+        recordChallengeEvent("task-completed");
+      }
       pendingTaskToggles.current.set(task.id, { completed: saved.completed, completedAt: saved.completedAt });
       taskCompletionVersion.current += 1;
       setTasks((prev) => prev.map((row) => row.id === task.id
@@ -1049,7 +1054,7 @@ export function StoreProvider({ children }) {
       // Do not detach a running timer from its task until deletion is durable.
       // A failed request used to leave the task visible but silently clear the
       // active-task label from the eventual session log.
-      if (activeTaskId === id) setActiveTaskId(null);
+      clearSelectedTask(id);
       try { await refreshTasks(); }
       catch (err) { console.error("Couldn't refresh after removing task:", err); showToast("Task removed, but couldn't refresh the list 🌧️"); }
     } catch (err) {
@@ -1221,7 +1226,7 @@ export function StoreProvider({ children }) {
     [algorithm, tasks, randomOrder]
   );
   const activeTask = useMemo(
-    () => tasks.find((t) => t.id === activeTaskId) || null,
+    () => tasks.find((t) => t.id === activeTaskId && !t.completed && !t.archived) || null,
     [tasks, activeTaskId]
   );
 
@@ -1321,6 +1326,7 @@ export function StoreProvider({ children }) {
     }
     taskReadVersion.current += 1;
     setTasks((prev) => prev.map((task) => task.id === id ? { ...task, ...saved } : task));
+    clearSelectedTask(id);
     try {
       // Archiving changes server-computed completion stats, unlike the other
       // deterministic writes in this block, so this one still needs a read.

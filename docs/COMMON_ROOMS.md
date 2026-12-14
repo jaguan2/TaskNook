@@ -52,12 +52,20 @@ focus timer stays usable. The lazy scene chunk has the same feedback before
 model preparation can begin. The strings are translated in all five languages.
 
 `CommonRoomEntry` resolves the authored props and leases each unique image from
-the existing `catalogImages` cache before mounting `CommonRoom`. Both paths use
-`commonPropModelOptions`, so preparation includes the same colour, rotation and
-desk equipment as the final scene. Repeated furniture shares work. This avoids
-first drawing hundreds of legacy furniture SVG elements and then replacing them
-as model renders finish. The existing bounded cache and serialized renderer
-still own URLs, source meshes and GPU mutation.
+the existing `catalogImages` cache before mounting `CommonRoom`. As of December
+10, preparation gets up to 1.2 seconds after the scene code is available.
+The room then opens with SVG for pending props and replaces them as each model
+is ready. A slow asset can no longer hold the whole room on the loading screen.
+Both paths use `commonPropModelOptions`, so preparation includes the same
+colour, rotation and desk equipment as the final scene. Repeated furniture
+shares work. The short head start limits how much SVG artwork needs to be
+drawn for a cold visit. The bounded cache and serialized renderer still own
+URLs, source meshes and GPU mutation.
+
+In a local Edge run with the Library rug request held, the previous build
+was still on the loading screen after five seconds. The revised build
+opened in about two seconds including navigation, then swapped in the 3D
+rug when the request was released. The same visit stayed mounted.
 
 Progress belongs to this place: a drawer or an abandoned visit cannot hold its
 loading screen open. Unmounting releases preparation leases; late work cannot

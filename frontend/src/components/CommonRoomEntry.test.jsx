@@ -2,7 +2,7 @@
 import { StrictMode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import CommonRoomEntry from './CommonRoomEntry';
+import CommonRoomEntry, { ROOM_PREVIEW_BUDGET_MS } from './CommonRoomEntry';
 import { catalogImages, catalogModelRequest } from '../services/catalogModels';
 import { COMMON_PLACES, createCommonSession, commonPropModelOptions, resolveCommonProps } from '../lib/commonRooms';
 
@@ -85,4 +85,22 @@ it('opens a fully cached visit immediately without a loading-screen flash', asyn
   expect(container.querySelector('[data-common-room]')).not.toBeNull();
   expect(container.querySelector('[data-room-loading]')).toBeNull();
   releases.forEach(release => release());
+});
+
+it('opens at the preview deadline with unfinished models and keeps the room mounted', async () => {
+  vi.useFakeTimers();
+  try {
+    const { container } = render(library());
+    await act(async () => {});
+    expect(jobs.length).toBeGreaterThan(1);
+    await act(async () => vi.advanceTimersByTime(ROOM_PREVIEW_BUDGET_MS - 1));
+    expect(container.querySelector('[data-common-room]')).toBeNull();
+    await act(async () => vi.advanceTimersByTime(1));
+    const scene = container.querySelector('[data-common-room="grand-library"]');
+    expect(scene).not.toBeNull();
+    expect(catalogImages.status().loading).toBeGreaterThan(0);
+    await act(async () => jobs.forEach(job => job.resolve(image())));
+    expect(container.querySelector('[data-common-room]')).toBe(scene);
+    expect(catalogImages.status().loading).toBe(0);
+  } finally { vi.useRealTimers(); }
 });

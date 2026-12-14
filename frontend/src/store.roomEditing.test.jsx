@@ -66,20 +66,24 @@ it('loads a saved design as a cancellable preview and preserves current pets and
   await waitFor(() => expect(store.roomDesigns).toHaveLength(1));
   await waitFor(() => expect(store.isoRoom.w).toBe(8));
   act(() => { store.setIsoPreview(false); });
+  expect(readStored('tasknook.isoPreview')).toBe('0');
   api.saveRoom.mockClear();
   act(() => { expect(store.loadRoomDesign('design-one')).toBe(true); });
   expect(store.isoPreview).toBe(true);
   expect(store.roomEditMode).toBe(true);
   expect(store.isoRoom.w).toBe(3);
   expect(store.isoRoom.placements.find(p => p.id === 'pet')).toMatchObject({ name: 'Sprout', gx: 1.5, gy: 2, growth: pet.growth });
+  expect(readStored('tasknook.isoPreview')).toBe('0');
   expect(api.saveRoom).not.toHaveBeenCalled();
   act(() => { store.cancelRoomEdit(); });
   expect(store.isoPreview).toBe(false);
+  expect(readStored('tasknook.isoPreview')).toBe('0');
   expect(store.isoRoom.placements).toEqual(originalRoom.placements);
   expect(store.roomDesigns[0].snapshot.layout.iso.placements[1].name).toBe('Past name');
   act(() => { store.loadRoomDesign('design-one'); });
   await act(async () => expect(await store.saveRoomEdit()).toBe(true));
   expect(api.saveRoom).toHaveBeenLastCalledWith([], expect.objectContaining({ w: 3, lighting: 'golden' }));
+  expect(readStored('tasknook.isoPreview')).toBe('1');
 });
 
 it('saves the placed draft to the library separately and refuses a held item', async () => {

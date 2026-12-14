@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const store = vi.hoisted(() => ({
   roomPlacements: [],
@@ -28,6 +28,10 @@ const store = vi.hoisted(() => ({
   setIsoWallColor: vi.fn(),
   setIsoLighting: vi.fn(),
   applyIsoPreset: vi.fn(),
+  roomDesigns: [],
+  designLimit: 20,
+  designNameLimit: 40,
+  saveRoomDesign: vi.fn(),
 }));
 
 vi.mock("../store", () => ({
@@ -50,6 +54,22 @@ const itemPreviews = (container) => container.querySelectorAll("svg.h-9");
 const floorCells = (container) => container.querySelectorAll(".cursor-crosshair");
 
 describe("RoomPanel progressive rendering", () => {
+  it("preserves the next design name while the previous one saves", async () => {
+    let resolveSave;
+    store.saveRoomDesign.mockImplementationOnce(() => new Promise(resolve => { resolveSave = resolve; }));
+    render(<RoomPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "Designs", exact: true }));
+    const input = screen.getByRole("textbox", { name: "Design name" });
+    fireEvent.change(input, { target: { value: "Reading room" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save current design" }));
+    expect(store.saveRoomDesign).toHaveBeenCalledWith("Reading room");
+    fireEvent.change(input, { target: { value: "Next design" } });
+    expect(screen.getByRole("button", { name: "Saving design…" }).disabled).toBe(true);
+    await act(async () => resolveSave(true));
+    expect(input.value).toBe("Next design");
+    expect(screen.getByRole("button", { name: "Save current design" }).disabled).toBe(false);
+  });
+
   it('opens furniture first while decorating and reveals matching search results', () => {
     store.roomEditMode = true;
     store.addIsoItem.mockReturnValue('new-piece');

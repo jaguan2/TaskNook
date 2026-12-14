@@ -103,6 +103,7 @@ export function TimerProvider({ children }) {
    * and nothing renders from it.
    */
   const clockRef = useRef({ at: Date.now(), base: focusMinutes * 60 });
+  const completedAnchor = useRef(null);
 
   /**
    * Set the countdown AND re-anchor it. Every write to `remaining` goes through
@@ -299,6 +300,9 @@ export function TimerProvider({ children }) {
   // otherwise it just ends the block. Completed FOCUS phases are logged as
   // sessions — breaks never are.
   const handlePhaseComplete = useCallback(async () => {
+    const anchor = clockRef.current;
+    if (remainingFrom(anchor) > 0 || completedAnchor.current === anchor) return;
+    completedAnchor.current = anchor;
     // A soft in-app chime marks every phase edge for someone at the screen;
     // the system notification covers whoever stepped away.
     playChime(chimeVolume);
@@ -309,8 +313,22 @@ export function TimerProvider({ children }) {
       notify("🌱 Back to it", `Round ${round + 1} of ${pomodoro.rounds} — ${focusMinutes} focused minutes.`);
       return;
     }
+    const minutes = Math.max(1, Math.round((focusMinutes * 60 + nudgeSeconds) / 60));
+    // A slow save or stats refresh shouldn't delay the break or change a
+    // timer the user has already paused, reset, or started again.
+    setNudgeSeconds(0);
+    if (pomodoro.enabled && round < pomodoro.rounds) {
+      setPhase("break");
+      setClock(pomodoro.breakMinutes * 60);
+      notify("☕ Break time", `${pomodoro.breakMinutes} minutes — stretch, hydrate, breathe.`);
+    } else {
+      setRunning(false);
+      setPhase("focus");
+      setRound(1);
+      if (pomodoro.enabled) notify("🎉 Pomodoro complete", `All ${pomodoro.rounds} rounds done. Time to stretch.`);
+      else notify("🌙 Focus block complete", `${minutes} cozy minutes. Time to stretch.`);
+    }
     try {
-      const minutes = Math.max(1, Math.round((focusMinutes * 60 + nudgeSeconds) / 60));
       await api.logSession({
         minutes,
         // No active task sends NOTHING, not a placeholder. These used to log
@@ -329,21 +347,6 @@ export function TimerProvider({ children }) {
       // Not ignorable: a silently-unlogged block reads as a frozen streak.
       console.error("Failed to log the focus session:", err);
       showToast("Couldn't log that session — it may be missing from today 🌧️");
-    }
-    setNudgeSeconds(0);
-    if (pomodoro.enabled && round < pomodoro.rounds) {
-      setPhase("break");
-      setClock(pomodoro.breakMinutes * 60);
-      notify("☕ Break time", `${pomodoro.breakMinutes} minutes — stretch, hydrate, breathe.`);
-    } else {
-      setRunning(false);
-      setPhase("focus");
-      setRound(1);
-      if (pomodoro.enabled) {
-        notify("🎉 Pomodoro complete", `All ${pomodoro.rounds} rounds done — ${pomodoro.rounds * focusMinutes} minutes logged.`);
-      } else {
-        notify("🌙 Focus block complete", `${focusMinutes} cozy minutes logged. Time to stretch.`);
-      }
     }
     // `setClock` is a stable useCallback with no deps of its own, so listing it
     // costs nothing and keeps the rule satisfied honestly rather than suppressed.
